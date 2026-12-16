@@ -1,0 +1,13 @@
+{
+  "name": "실체감가랩 — 알뜰폰 실체감가 순위표",
+  "short_name": "실체감가랩",
+  "description": "알뜰폰 요금제를 유지기간 실지출(실체감가)로 비교하는 무료 도구",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1b4bd8",
+  "lang": "ko-KR",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

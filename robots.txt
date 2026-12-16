@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /mobile-check.html
+
+Sitemap: https://jkjh4214-art.github.io/mvno-rank/sitemap.xml
