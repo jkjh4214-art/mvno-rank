@@ -4,7 +4,7 @@
   var E = window.MvnoEngine;
   var PAGE = 30;
   var state = {
-    months: 6,
+    months: 12,
     network: 'all',
     dataBand: 'all',
     sort: 'effective',
@@ -98,7 +98,7 @@
         '<div class="c-price">' +
           '<div><span class="k">표시요금</span>' + priceLine + '</div>' +
           '<div><span class="k">정상가</span><span class="v">' + num(c.regularPrice) + '원</span></div>' +
-          '<div><span class="k">' + state.months + '개월 할인 총액</span><span class="v">' + num(c.discountTotal) + '원</span></div>' +
+          '<div><span class="k">정상가 대비 절약</span><span class="v">' + num(c.discountTotal) + '원</span></div>' +
         '</div>' +
         (p.publicText && p.publicText !== ' ' ? '<p class="c-raw">' + esc(p.publicText) + '</p>' : '') +
         '<div class="c-foot">' + opLink + '<span class="src">스마트초이스 등록 정보</span></div>' +
@@ -123,7 +123,7 @@
     $('moreBtn').hidden = res.rows.length <= state.shown;
     $('moreBtn').textContent = '더 보기 (' + Math.max(0, res.rows.length - state.shown) + '개 남음)';
 
-    var s = E.summarize(res.rows);
+    var s = E.summarize(res.rows.map(function (r) { return r.plan; }));
     $('summary').innerHTML =
       '<span>조건에 맞는 요금제 <strong>' + num(res.total) + '개</strong></span>' +
       (s.min12 != null ? '<span>이 중 12개월 실체감가 최저 <strong>' + num(s.min12) + '원</strong></span>' : '') +
