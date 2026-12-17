@@ -175,7 +175,11 @@ img { max-width: 100%; }
 .ops-table { margin-top: 12px; overflow-x: auto; }
 .ops-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .ops-table caption { text-align: left; font-size: 12px; color: var(--ink-3); padding-bottom: 6px; }
-.ops-table th, .ops-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.ops-table th, .ops-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+@media (max-width: 560px) {
+  .ops-table th, .ops-table td { padding: 6px 5px; font-size: 11px; line-height: 1.35; }
+  .ops-table th:nth-child(3), .ops-table td:nth-child(3) { display: none; }
+}
 .ops-table th { color: var(--ink-3); font-weight: 700; background: var(--plain-bg); }
 .ops-table td.num { text-align: right; }
 .ops-table tr:last-child td { border-bottom: 0; }
