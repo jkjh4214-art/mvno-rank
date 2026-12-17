@@ -44,6 +44,20 @@
   eq(E.dataLabel({ dataMB: 512 }), '512MB', 'dataLabel 512MB');
   eq(E.dataLabel({ dataMB: 0 }), '데이터 없음', 'dataLabel 없음');
   eq(E.dataLabel({ dataMB: 30720 }), '30GB', 'dataLabel 30GB');
+
+  /* 일 제공량 표기·환산 */
+  eq(E.dailyDataMB({ dataText: '월11GB+매일2GB' }), 2048, 'dailyDataMB 월11GB+매일2GB = 2GB');
+  eq(E.dailyDataMB({ dataText: '13/일 2GB' }), 2048, 'dailyDataMB 13/일 2GB = 2GB');
+  eq(E.dailyDataMB({ dataText: '매일5GB' }), 5120, 'dailyDataMB 매일5GB = 5GB');
+  eq(E.dailyDataMB({ dataText: '월7GB+추가10GB' }), 0, 'dailyDataMB 추가데이터만 있으면 0');
+  eq(E.effectiveDataMB({ dataMB: 13312, dataText: '월11GB+매일2GB' }), 72704, 'effectiveDataMB 11GB+매일2GB = 71GB');
+  eq(E.effectiveDataMB({ dataMB: 5120, dataText: '매일5GB' }), 153600, 'effectiveDataMB 매일5GB = 150GB');
+  eq(E.effectiveDataMB({ dataMB: 17408, dataText: '월7GB+추가10GB' }), 17408, 'effectiveDataMB 추가데이터만 있으면 그대로');
+  eq(E.dataLabel({ dataMB: 13312, dataText: '월11GB+매일2GB' }), '월 11GB + 매일 2GB', 'dataLabel 월11GB+매일2GB');
+  eq(E.dataLabel({ dataMB: 12288, dataText: '월10GB+매일2GB' }), '월 10GB + 매일 2GB', 'dataLabel 월10GB+매일2GB');
+  eq(E.dataLabel({ dataMB: 5120, dataText: '매일5GB' }), '매일 5GB', 'dataLabel 매일5GB');
+  eq(E.dataLabel({ dataMB: 13312, dataText: '13/일 2GB' }), '월 11GB + 매일 2GB', 'dataLabel 13/일 2GB');
+  eq(E.dataLabel({ dataMB: 17408, dataText: '17/일 2G' }), '월 15GB + 매일 2GB', 'dataLabel 17/일 2G');
   eq(E.speedLabel(0.4, '400Kbps'), '400Kbps · 카톡 글자만 · 사진 느림', 'speedLabel 400Kbps');
   eq(E.speedLabel(1, '1Mbps'), '1Mbps · 카톡·웹·유튜브 저화질(480p)', 'speedLabel 1Mbps');
   eq(E.speedLabel(3, '3Mbps'), '3Mbps · 유튜브 HD(720p)·SNS 무난', 'speedLabel 3Mbps');
@@ -85,6 +99,18 @@
   eq(E.matchesPreset({ dataMB: 102400, kind: 'life' }, '100gb'), true, '프리셋 대용량 평생요금제 포함');
   eq(E.matchesPreset({ dataMB: 10240, qosMbps: 3 }, 'unlimited'), true, '프리셋 무제한 3Mbps');
   eq(E.matchesPreset({ dataMB: 10240, qosMbps: null }, 'unlimited'), false, '프리셋 무제한 추가요금 제외');
+  eq(E.matchesPreset({ dataMB: 10240, qosMbps: 10 }, 'unlimited'), true, '프리셋 무제한 10Mbps 포함');
+  eq(E.matchesPreset({ dataMB: 10240, qosMbps: 1 }, 'unlimited'), true, '프리셋 무제한 1Mbps 경계');
+  eq(E.matchesPreset({ dataMB: 10240, qosMbps: 0.4 }, 'unlimited'), false, '프리셋 무제한 400Kbps 제외');
+  eq(E.matchesPreset({ dataMB: 13312, dataText: '월11GB+매일2GB' }, 'web'), false, '프리셋 웹에 매일 2GB(71GB) 오분류 없음');
+  eq(E.matchesPreset({ dataMB: 13312, dataText: '월11GB+매일2GB' }, 'wifi'), false, '프리셋 와이파이에 매일 2GB 오분류 없음');
+  eq(E.matchesPreset({ dataMB: 13312, dataText: '월11GB+매일2GB' }, 'mid'), true, '프리셋 50~99GB에 월11GB+매일2GB');
+  eq(E.matchesPreset({ dataMB: 13312, dataText: '13/일 2GB' }, 'mid'), true, '프리셋 50~99GB에 13/일 2GB');
+  eq(E.matchesPreset({ dataMB: 5120, dataText: '매일5GB' }, '100gb'), true, '프리셋 100GB 이상에 매일5GB(150GB)');
+  eq(E.matchesPreset({ dataMB: 5120, dataText: '매일5GB' }, 'mid'), false, '매일5GB는 50~99GB 아님');
+  eq(E.matchesPreset({ dataMB: 51200 }, 'mid'), true, '프리셋 50~99GB 50GB 경계');
+  eq(E.matchesPreset({ dataMB: 101376 }, 'mid'), true, '프리셋 50~99GB 99GB 경계');
+  eq(E.matchesPreset({ dataMB: 102400 }, 'mid'), false, '프리셋 50~99GB 100GB 제외');
 
   eq(E.matchesSpeed({ qosMbps: 0.4 }, 'only04'), true, '속도 400Kbps');
   eq(E.matchesSpeed({ qosMbps: 1 }, 'min1'), true, '속도 1Mbps 이상');
@@ -94,6 +120,14 @@
 
   eq(E.matchesPrice({ price: 10000 }, 'under10000'), true, '가격 1만원 이하 경계');
   eq(E.matchesPrice({ price: 10900 }, 'under10000'), false, '가격 1만원 초과');
+  eq(E.matchesPrice({ kind: 'term', price: 5940, afterPrice: 29700, promoMonths: 7 }, 'under10000', 24), false, '가격 필터 24개월 월평균 22,770은 1만원 초과 제외');
+  eq(E.matchesPrice({ kind: 'term', price: 5940, afterPrice: 29700, promoMonths: 7 }, 'under10000', 6), true, '가격 필터 6개월(전부 할인) 월평균 5,940은 포함');
+  eq(E.matchesPrice({ kind: 'term', price: 5940, afterPrice: 29700, promoMonths: 7 }, 'under20000', 12), true, '가격 필터 12개월 월평균 15,840은 2만원 이하');
+  eq(E.matchesPrice({ kind: 'term', price: 10, afterPrice: 5500, promoMonths: 10 }, 'under10000', 24), true, '가격 필터 월평균 3,213은 1만원 이하');
+  eq(E.matchesPayType({ payType: '선불' }, 'postpaid'), false, 'matchesPayType 선불은 후불만에서 제외');
+  eq(E.matchesPayType({ payType: '후불' }, 'prepaid'), false, 'matchesPayType 후불은 선불만에서 제외');
+  eq(E.matchesPayType({ payType: '선불' }, 'prepaid'), true, 'matchesPayType 선불만');
+  eq(E.matchesPayType({ payType: '선불' }, 'all'), true, 'matchesPayType 전체');
 
   /* ---------- 4. 검색·정렬 ---------- */
   var sample = [
@@ -134,6 +168,16 @@
   var r12 = E.search(sample, { period: 'none' });
   eq(r12.total, 1, '할인 없음 필터');
 
+  var termPrice = { name: 'E 기간', operator: 'freet', operatorName: '프리티', network: 'SKT', kind: 'term', price: 5940, afterPrice: 29700, promoMonths: 7, dataMB: 15360, qosMbps: 3, voiceUnlimited: true, smsUnlimited: true, eligibility: 'all', payType: '후불' };
+  var prepaidPlan = { name: 'F 선불', operator: 'freet', operatorName: '프리티', network: 'SKT', kind: 'regular', price: 9900, afterPrice: 9900, dataMB: 3072, qosMbps: 1, voiceUnlimited: true, smsUnlimited: true, eligibility: 'all', payType: '선불' };
+  eq(E.search([termPrice], { price: 'under10000', months: 24 }).total, 0, '검색 가격 필터 24개월 월평균 22,770 제외');
+  eq(E.search([termPrice], { price: 'under10000', months: 6 }).total, 1, '검색 가격 필터 6개월 월평균 5,940 포함');
+  eq(E.search([termPrice], { payType: 'postpaid' }).total, 1, '검색 후불만 포함');
+  eq(E.search([termPrice], { payType: 'prepaid' }).total, 0, '검색 선불만에서 후불 제외');
+  eq(E.search([termPrice, prepaidPlan], { payType: 'prepaid' }).total, 1, '검색 선불만 1건');
+  eq(E.search([termPrice, prepaidPlan], { payType: 'postpaid' }).total, 1, '검색 후불만은 선불 제외');
+  eq(E.search([termPrice, prepaidPlan], {}).total, 2, 'payType 미지정이면 전체');
+
   var sum = E.summarize(sample);
   eq(sum.count, 4, 'summarize count');
   eq(sum.kinds.life, 2, 'summarize life');
@@ -165,6 +209,24 @@
     var kinds = E.summarize(plans).kinds;
     ok(kinds.life > 200, '평생요금제 200건 이상', kinds.life);
     ok(kinds.term > 200, '기간할인 200건 이상', kinds.term);
+
+    /* 일 제공량 요금제: 표기에 '매일'이 살아 있고 체감 구간이 50GB 이상이어야 한다 */
+    var dailyPlans = plans.filter(function (p) { return E.dailyDataMB(p) > 0; });
+    ok(dailyPlans.length > 0, '실데이터 일 제공량 요금제 존재', dailyPlans.length);
+    var dailyBad = 0;
+    dailyPlans.forEach(function (p) {
+      if (E.dataLabel(p).indexOf('매일') < 0) dailyBad++;
+      if (E.effectiveDataMB(p) < 50 * 1024) dailyBad++;
+      if (E.matchesPreset(p, 'web') || E.matchesPreset(p, 'wifi')) dailyBad++;
+    });
+    eq(dailyBad, 0, '실데이터 일 제공량 표기·구간 오류 0건');
+
+    /* 가격대 1만원 이하(24개월 월평균) 결과에 월평균 1만원 초과가 섞이면 안 된다 */
+    var under = E.search(plans, { price: 'under10000', months: 24, includeRestricted: true, payType: 'all' });
+    var priceBad = 0;
+    for (var ui = 0; ui < under.rows.length; ui++) if (under.rows[ui].avg > 10000) priceBad++;
+    eq(priceBad, 0, '가격대 1만원 이하 24개월 월평균 1만원 초과 0건');
+    ok(under.total > 50, '가격대 1만원 이하 결과 50건 이상', under.total);
   } else {
     msgs.push('NOTE 실제 데이터(MVNO_DATA) 없이 엔진 테스트만 실행');
   }

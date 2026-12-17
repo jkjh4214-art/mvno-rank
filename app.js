@@ -6,7 +6,7 @@
 
   var state = {
     tab: 'all', period: 'all', preset: 'all', speed: 'all', price: 'all',
-    network: 'all', operator: 'all', sort: 'avg', months: E.DEFAULT_HORIZON,
+    network: 'all', operator: 'all', payType: 'postpaid', sort: 'avg', months: E.DEFAULT_HORIZON,
     keyword: '', voiceUnlimited: false, smsUnlimited: false,
     includeRestricted: false, limit: PAGE
   };
@@ -75,6 +75,12 @@
       '</li>';
   }
 
+  function optLabel(id) {
+    var el = $(id);
+    if (!el || el.selectedIndex < 0) return '';
+    return el.options[el.selectedIndex].textContent;
+  }
+
   function render() {
     var res = E.search(all, state);
     $('rank').innerHTML = res.rows.slice(0, state.limit).map(card).join('');
@@ -88,13 +94,23 @@
     parts.push('조건에 맞는 요금제 <b>' + res.total + '</b>건');
     if (state.preset !== 'all') {
       var pr = E.PRESETS.filter(function (x) { return x.key === state.preset; })[0];
-      if (pr) parts.push(pr.label + '(' + pr.sub + ')');
+      if (pr) parts.push('쓰는 양 ' + pr.label + '(' + pr.sub + ')');
     }
-    if (state.speed !== 'all') parts.push('다 쓰면 속도 조건');
+    if (state.period !== 'all') parts.push('할인기간 ' + optLabel('fPeriod'));
+    if (state.speed !== 'all') parts.push('다 쓰면 속도 ' + optLabel('fSpeed'));
+    if (state.price !== 'all') parts.push('가격대(유지기간 월평균) ' + optLabel('fPrice'));
+    if (state.network !== 'all') parts.push('통신망 ' + optLabel('fNetwork'));
+    if (state.operator !== 'all') parts.push('통신사 ' + optLabel('fOperator'));
+    if (state.payType === 'postpaid') parts.push('후불 요금제만(선불 제외)');
+    else if (state.payType === 'prepaid') parts.push('선불 요금제만');
+    else parts.push('후불+선불 전체');
     if (state.voiceUnlimited) parts.push('통화 무제한');
-    if (state.network !== 'all') parts.push(state.network + '망');
-    $('summary').innerHTML = parts.join(' · ') +
-      (state.includeRestricted ? '' : ' · <span class="muted">청소년·시니어·복지 요금제 제외</span>');
+    if (state.smsUnlimited) parts.push('문자 무제한');
+    if (state.keyword && state.keyword.trim()) parts.push('검색어 "' + esc(state.keyword.trim()) + '"');
+    parts.push(state.includeRestricted
+      ? '청소년·시니어·복지 요금제 포함'
+      : '<span class="muted">청소년·시니어·복지 요금제 제외</span>');
+    $('summary').innerHTML = parts.join(' · ');
     $('listNote').textContent = state.months + '개월 유지 기준 · 월평균 낮은 순';
   }
 
@@ -147,7 +163,7 @@
         state.months = parseInt(b.dataset.months, 10); state.limit = PAGE; render();
       });
     });
-    var map = { fPeriod: 'period', fSpeed: 'speed', fNetwork: 'network', fOperator: 'operator', fPrice: 'price', fSort: 'sort' };
+    var map = { fPeriod: 'period', fSpeed: 'speed', fNetwork: 'network', fOperator: 'operator', fPrice: 'price', fPayType: 'payType', fSort: 'sort' };
     Object.keys(map).forEach(function (id) {
       $(id).addEventListener('change', function () {
         state[map[id]] = this.value; state.limit = PAGE; render();
@@ -156,13 +172,13 @@
     $('fKeyword').addEventListener('input', function () {
       state.keyword = this.value; state.limit = PAGE; render();
     });
-    $('fVoice').addEventListener('change', function () { state.voiceUnlimited = this.checked; render(); });
-    $('fSms').addEventListener('change', function () { state.smsUnlimited = this.checked; render(); });
+    $('fVoice').addEventListener('change', function () { state.voiceUnlimited = this.checked; state.limit = PAGE; render(); });
+    $('fSms').addEventListener('change', function () { state.smsUnlimited = this.checked; state.limit = PAGE; render(); });
     $('fRestricted').addEventListener('change', function () { state.includeRestricted = this.checked; state.limit = PAGE; render(); });
     $('moreBtn').addEventListener('click', function () { state.limit += PAGE; render(); });
   }
 
-  fetch('plans.json?v=20261217v5')
+  fetch('plans.json?v=20261217v7')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       meta = data.meta || {};

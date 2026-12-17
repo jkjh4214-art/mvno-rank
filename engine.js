@@ -30,13 +30,14 @@
     { key: 's04', mbps: 0.4, num: '400Kbps', easy: '카톡 글자만 · 사진 느림' }
   ];
 
-  /* 쓰는 양 프리셋 */
+  /* 쓰는 양 프리셋 — 일 제공량(매일 X GB)은 30일치로 환산한 effectiveDataMB 로 분류한다 */
   var PRESETS = [
-    { key: 'wifi', label: '와이파이 위주', sub: '1~6GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 1024 && mb < 7 * 1024; } },
-    { key: 'web', label: '웹서핑·카톡', sub: '7~15GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 7 * 1024 && mb < 20 * 1024; } },
-    { key: 'video', label: '영상 하루 1시간', sub: '20~37GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 20 * 1024 && mb < 50 * 1024; } },
-    { key: '100gb', label: '데이터 대용량', sub: '100GB 이상', test: function (p) { return (p.dataMB || 0) >= 100 * 1024; } },
-    { key: 'unlimited', label: '무제한', sub: '다 쓰면 1~5Mbps', test: function (p) { return p.qosMbps >= 1 && p.qosMbps <= 5; } }
+    { key: 'wifi', label: '와이파이 위주', sub: '1~6GB', test: function (p) { var mb = effectiveDataMB(p); return mb >= 1024 && mb < 7 * 1024; } },
+    { key: 'web', label: '웹서핑·카톡', sub: '7~15GB', test: function (p) { var mb = effectiveDataMB(p); return mb >= 7 * 1024 && mb < 20 * 1024; } },
+    { key: 'video', label: '영상 하루 1시간', sub: '20~37GB', test: function (p) { var mb = effectiveDataMB(p); return mb >= 20 * 1024 && mb < 50 * 1024; } },
+    { key: 'mid', label: '영상 넉넉', sub: '50~99GB', test: function (p) { var mb = effectiveDataMB(p); return mb >= 50 * 1024 && mb < 100 * 1024; } },
+    { key: '100gb', label: '데이터 대용량', sub: '100GB 이상', test: function (p) { return effectiveDataMB(p) >= 100 * 1024; } },
+    { key: 'unlimited', label: '무제한', sub: '다 쓰면 1Mbps 이상', test: function (p) { return p.qosMbps >= 1; } }
   ];
 
   var KIND_LABEL = { life: '평생요금제', term: '기간할인', regular: '정가' };
@@ -66,6 +67,28 @@
   /** 유지기간 안에 요금이 오르는가 */
   function risesWithin(p, h) {
     return !!(p.kind === 'term' && p.promoMonths && p.promoMonths < h);
+  }
+
+  /* ------------------------------------------------------------ 일 제공량 환산 */
+
+  /** dataText 에서 하루 제공량(MB)을 읽는다. '매일2GB' · '13/일 2GB' · '월11GB+매일2GB' → 2048 */
+  function dailyDataMB(p) {
+    var t = (p.dataText || '').toString().replace(/\s+/g, '');
+    if (!t) return 0;
+    var m = /(?:매일|\/일)([\d.]+)(GB|G|MB)/i.exec(t);
+    if (!m) return 0;
+    var v = parseFloat(m[1]);
+    if (!(v > 0)) return 0;
+    var unit = m[2].toUpperCase();
+    return Math.round(v * (unit === 'MB' ? 1 : 1024));
+  }
+
+  /** 체감 데이터량(MB): 매일 제공량은 30일치로 환산한다. dataMB 에 이미 들어 있는 1일치를 빼고 30일치를 더한다 */
+  function effectiveDataMB(p) {
+    var mb = p.dataMB || 0;
+    var d = dailyDataMB(p);
+    if (!d) return mb;
+    return Math.max(0, mb - d) + d * 30;
   }
 
   /* ------------------------------------------------------------ 필터 */
@@ -112,11 +135,22 @@
     return true;
   }
 
-  function matchesPrice(p, key) {
+  /** 가격대 필터: 첫 달 요금이 아니라 유지기간 월평균 기준 */
+  function matchesPrice(p, key, months) {
     if (!key || key === 'all') return true;
-    if (key === 'under10000') return p.price <= 10000;
-    if (key === 'under20000') return p.price <= 20000;
-    if (key === 'under30000') return p.price <= 30000;
+    var h = HORIZONS.indexOf(months) >= 0 ? months : DEFAULT_HORIZON;
+    var avg = monthlyAvg(p, h);
+    if (key === 'under10000') return avg <= 10000;
+    if (key === 'under20000') return avg <= 20000;
+    if (key === 'under30000') return avg <= 30000;
+    return true;
+  }
+
+  /** 요금 방식: 'postpaid' 후불만 · 'prepaid' 선불만 · 'all' 전체 */
+  function matchesPayType(p, key) {
+    if (!key || key === 'all') return true;
+    if (key === 'prepaid') return p.payType === '선불';
+    if (key === 'postpaid') return p.payType !== '선불';
     return true;
   }
 
@@ -126,7 +160,7 @@
 
   /**
    * @param {Array} plans
-   * @param {Object} opt {tab, period, preset, speed, price, network, operator,
+   * @param {Object} opt {tab, period, preset, speed, price, network, operator, payType,
    *                      voiceUnlimited, smsUnlimited, keyword, includeRestricted,
    *                      months, sort, limit}
    */
@@ -142,9 +176,10 @@
       if (!matchesPeriod(p, opt.period)) continue;
       if (!matchesPreset(p, opt.preset)) continue;
       if (!matchesSpeed(p, opt.speed)) continue;
-      if (!matchesPrice(p, opt.price)) continue;
+      if (!matchesPrice(p, opt.price, months)) continue;
       if (opt.network && opt.network !== 'all' && p.network !== opt.network) continue;
       if (opt.operator && opt.operator !== 'all' && p.operator !== opt.operator) continue;
+      if (!matchesPayType(p, opt.payType)) continue;
       if (opt.voiceUnlimited && !p.voiceUnlimited) continue;
       if (opt.smsUnlimited && !p.smsUnlimited) continue;
       if (kw) {
@@ -157,7 +192,7 @@
     out.sort(function (a, b) {
       if (sort === 'avg') return a.avg - b.avg || a.plan.price - b.plan.price;
       if (sort === 'first') return a.plan.price - b.plan.price || a.avg - b.avg;
-      if (sort === 'data') return (b.plan.dataMB || 0) - (a.plan.dataMB || 0) || a.avg - b.avg;
+      if (sort === 'data') return effectiveDataMB(b.plan) - effectiveDataMB(a.plan) || a.avg - b.avg;
       if (sort === 'list') return (a.plan.listPrice || 0) - (b.plan.listPrice || 0) || a.avg - b.avg;
       return 0;
     });
@@ -182,14 +217,24 @@
     return (n == null || isNaN(n)) ? '-' : Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
-  /** 데이터 표기: 7GB / 500MB (+매일 2GB) */
+  function mbText(mb) {
+    if (!mb) return '0';
+    if (mb < 1024) return Math.round(mb) + 'MB';
+    var g = mb / 1024;
+    return (Math.round(g) === g ? g : Math.round(g * 10) / 10) + 'GB';
+  }
+
+  /** 데이터 표기: 7GB / 500MB · 일 제공량이 있으면 '월 11GB + 매일 2GB' 처럼 원문을 살린다 */
   function dataLabel(p) {
     var mb = p.dataMB || 0;
+    var d = dailyDataMB(p);
+    if (d > 0) {
+      var base = Math.max(0, mb - d);
+      var daily = (d % 1024 === 0 ? (d / 1024) : d) + (d % 1024 === 0 ? 'GB' : 'MB');
+      return (base > 0 ? '월 ' + mbText(base) + ' + ' : '') + '매일 ' + daily;
+    }
     if (!mb) return '데이터 없음';
-    if (mb < 1024) return mb + 'MB';
-    var g = mb / 1024;
-    var txt = (Math.round(g) === g ? g : Math.round(g * 10) / 10) + 'GB';
-    return txt;
+    return mbText(mb);
   }
 
   /** 다 쓴 뒤 속도 생활어 */
@@ -231,12 +276,15 @@
     totalCost: totalCost,
     monthlyAvg: monthlyAvg,
     risesWithin: risesWithin,
+    dailyDataMB: dailyDataMB,
+    effectiveDataMB: effectiveDataMB,
     kindOf: kindOf,
     matchesTab: matchesTab,
     matchesPeriod: matchesPeriod,
     matchesPreset: matchesPreset,
     matchesSpeed: matchesSpeed,
     matchesPrice: matchesPrice,
+    matchesPayType: matchesPayType,
     search: search,
     summarize: summarize,
     won: won,

@@ -15,7 +15,7 @@
 <link rel="canonical" href="https://jkjh4214-art.github.io/mvno-rank/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="manifest" href="site.webmanifest">
-<link rel="stylesheet" href="styles.css?v=20261217v5">
+<link rel="stylesheet" href="styles.css?v=20261217v7">
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="알뜰폰 순위표">
@@ -60,7 +60,9 @@
     "평생요금제(요금이 오르지 않음) / 기간할인(몇 개월 뒤 인상) / 정가 구분",
     "유지기간 6·12·24개월 월평균 계산 및 정렬",
     "데이터를 다 쓴 뒤 속도를 생활어로 표시(카톡 글자만 ~ 유튜브 1080p)",
-    "쓰는 양 프리셋(와이파이 위주·웹서핑·영상 하루 1시간·데이터 대용량 100GB 이상·무제한)",
+    "쓰는 양 프리셋(와이파이 위주·웹서핑·영상 하루 1시간·영상 넉넉 50~99GB·데이터 대용량 100GB 이상·무제한)",
+    "가격대 필터는 첫 달 요금이 아닌 유지기간 월평균 기준",
+    "후불·선불 요금제 구분 필터",
     "사업자 공식 페이지 직링크와 확인 시각 표시",
     "회원가입·개인정보 입력 없음(익명 통계만)"
   ]
@@ -152,8 +154,9 @@
       <button type="button" class="chip" data-preset="wifi">와이파이 위주 <b>1~6GB</b></button>
       <button type="button" class="chip" data-preset="web">웹서핑·카톡 <b>7~15GB</b></button>
       <button type="button" class="chip" data-preset="video">영상 하루 1시간 <b>20~37GB</b></button>
+      <button type="button" class="chip" data-preset="mid">영상 넉넉 <b>50~99GB</b></button>
       <button type="button" class="chip" data-preset="100gb">데이터 대용량 <b>100GB 이상</b></button>
-      <button type="button" class="chip" data-preset="unlimited">무제한 <b>다 쓰면 1~5Mbps</b></button>
+      <button type="button" class="chip" data-preset="unlimited">무제한 <b>다 쓰면 1Mbps 이상</b></button>
     </div>
 
     <div class="horizon" role="group" aria-label="유지기간 선택">
@@ -207,7 +210,15 @@
         </select>
       </label>
       <label class="field">
-        <span>가격대</span>
+        <span>요금 방식</span>
+        <select id="fPayType">
+          <option value="postpaid" selected>후불만 (기본)</option>
+          <option value="prepaid">선불만</option>
+          <option value="all">전체 (후불+선불)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>가격대 (월평균)</span>
         <select id="fPrice">
           <option value="all">전체</option>
           <option value="under10000">1만원 이하</option>
@@ -264,6 +275,8 @@
       <li><strong>기간할인</strong>은 몇 개월 뒤 요금이 오르는 요금제입니다. 오른 뒤 요금까지 카드에 같이 적었습니다.</li>
       <li>정가·할인 개월·할인 뒤 요금은 모두 사업자 직영몰이 표시한 값입니다. 추정해서 채우지 않습니다.</li>
       <li>유심비·배송비·사은품은 요금에 넣지 않았습니다.</li>
+      <li><strong>가격대</strong> 필터는 첫 달 요금이 아니라 선택한 유지기간의 <strong>월평균</strong> 기준입니다.</li>
+      <li><strong>매일 제공량</strong>(예: 월 11GB + 매일 2GB)은 30일치를 더해 월 환산 데이터량으로 분류합니다.</li>
     </ul>
 
     <h2>이 표에서 바로 보이는 것</h2>
@@ -342,7 +355,7 @@
   </div>
 </footer>
 
-<script src="engine.js?v=20261217v6"></script>
-<script src="app.js?v=20261217v6"></script>
+<script src="engine.js?v=20261217v7"></script>
+<script src="app.js?v=20261217v7"></script>
 </body>
 </html>
