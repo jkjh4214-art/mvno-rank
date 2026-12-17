@@ -98,6 +98,12 @@
     $('listNote').textContent = state.months + '개월 유지 기준 · 월평균 낮은 순';
   }
 
+  function shortStamp(s) {
+    if (!s) return '-';
+    var m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(s);
+    return m ? (m[2] + '/' + m[3] + ' ' + m[4] + ':' + m[5]) : s;
+  }
+
   function renderMeta() {
     var total = meta.totalCount || all.length;
     $('sourceBadge').textContent = '사업자 직영몰 직접 확인 · ' + (meta.generatedLabel || '') + ' 기준';
@@ -108,7 +114,7 @@
     var rows = ops.map(function (o) {
       return '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.count + '건</td>' +
         '<td>' + (o.status === 'ok' ? '정상' : '직전 데이터 유지') + '</td>' +
-        '<td class="num">' + esc(o.collectedAt || '-') + '</td>' +
+        '<td class="num">' + esc(shortStamp(o.collectedAt)) + '</td>' +
         '<td class="num">' + (o.skippedCount ? o.skippedCount + '건 제외' : '-') + '</td></tr>';
     }).join('');
     $('opsTable').innerHTML =
@@ -156,7 +162,7 @@
     $('moreBtn').addEventListener('click', function () { state.limit += PAGE; render(); });
   }
 
-  fetch('plans.json?v=20261217v3')
+  fetch('plans.json?v=20261217v5')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       meta = data.meta || {};
