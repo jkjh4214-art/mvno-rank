@@ -1,198 +1,178 @@
-/* 실체감가랩 — 화면 앱 (데이터: data/plans.json) */
+/* 알뜰폰 순위표 화면 (v2) */
 (function () {
   'use strict';
   var E = window.MvnoEngine;
   var PAGE = 30;
-  var state = {
-    months: 12,
-    network: 'all',
-    dataBand: 'all',
-    sort: 'effective',
-    keyword: '',
-    voiceUnlimited: false,
-    smsUnlimited: false,
-    hidePromoRise: false,
-    goods: 'all',
-    shown: PAGE,
-    data: null
-  };
 
-  function $(id) { return document.getElementById(id); }
-  function esc(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+  var state = {
+    tab: 'all', period: 'all', preset: 'all', speed: 'all', price: 'all',
+    network: 'all', operator: 'all', sort: 'avg', months: E.DEFAULT_HORIZON,
+    keyword: '', voiceUnlimited: false, smsUnlimited: false,
+    includeRestricted: false, limit: PAGE
+  };
+  var all = [];
+  var meta = {};
+
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) {
+    return (s == null ? '' : String(s)).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
-  }
-  function num(n) { return (n == null ? '-' : Number(n).toLocaleString('ko-KR')); }
+  };
 
-  function gbText(mb, dataText, qos) {
-    if (dataText) {
-      return qos ? dataText + ' · QoS ' + qos + 'Mbps' : dataText;
-    }
-    if (!mb) return '데이터 정보 없음';
-    var gb = mb / 1024;
-    return (gb >= 10 ? Math.round(gb) : Math.round(gb * 10) / 10) + 'GB' + (qos ? ' + ' + qos + 'Mbps' : '');
-  }
-
-  function voiceText(p) {
-    if (p.voiceMin === -1) return '통화 무제한';
-    if (p.voiceText) return '통화 ' + p.voiceText;
-    if (p.voiceMin) return '통화 ' + p.voiceMin + '분';
-    return '통화 정보 없음';
-  }
-  function smsText(p) {
-    if (p.smsFree === -1) return '문자 무제한';
-    if (p.smsText) return '문자 ' + p.smsText;
-    if (p.smsFree) return '문자 ' + p.smsFree + '건';
-    return '문자 정보 없음';
+  function timeLabel(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var mm = ('0' + (d.getMonth() + 1)).slice(-2);
+    var dd = ('0' + d.getDate()).slice(-2);
+    var hh = ('0' + d.getHours()).slice(-2);
+    var mi = ('0' + d.getMinutes()).slice(-2);
+    return mm + '/' + dd + ' ' + hh + ':' + mi;
   }
 
-  function renderCard(row, idx) {
-    var p = row.plan, c = row.cost;
-    var promo = p.promo;
-    var promoHtml = '';
-    if (promo && promo.promoMonths && promo.regularPrice) {
-      promoHtml = '<span class="tag tag-promo">' + num(promo.promoMonths) + '개월 할인</span>';
-    } else if (promo && promo.kind === 'life') {
-      promoHtml = '<span class="tag tag-life">평생할인</span>';
-    } else if (promo && promo.promoMonths && !promo.regularPrice) {
-      promoHtml = '<span class="tag tag-promo">' + num(promo.promoMonths) + '개월 할인</span>';
-    } else {
-      promoHtml = '<span class="tag tag-muted">프로모션 정보 없음</span>';
-    }
-    var rise = c.rises
-      ? '<span class="tag tag-rise">' + num(c.promoMonths) + '개월 후 ' + num(c.regularPrice) + '원</span>'
-      : '';
+  function kindBadge(p) {
+    if (p.kind === 'life') return '<span class="tag tag-life">평생요금제</span>';
+    if (p.kind === 'term') return '<span class="tag tag-term">' + (p.promoMonths || 0) + '개월 할인</span>';
+    return '<span class="tag tag-plain">정가</span>';
+  }
 
-    var priceLine = promo && promo.promoPrice && promo.promoPrice !== p.price
-      ? '<span class="was">' + num(p.price) + '원</span> <strong>' + num(promo.promoPrice) + '원</strong>'
-      : '<strong>' + num(p.price) + '원</strong>';
+  function eligibilityBadge(p) {
+    var m = { senior: '만 65세 이상', youth: '청소년', welfare: '복지 대상', foreign: '외국인·해외용' };
+    if (!p.eligibility || p.eligibility === 'all') return '';
+    return '<span class="tag tag-warn">' + esc(m[p.eligibility] || '가입 대상 제한') + '</span>';
+  }
 
-    var opLink = p.url
-      ? '<a class="op-link" href="' + esc(p.url) + '" target="_blank" rel="nofollow noopener">사업자 페이지</a>'
-      : '';
-
+  function card(row) {
+    var p = row.plan;
+    var dataTxt = E.dataLabel(p);
+    var speed = E.speedLabel(p.qosMbps, p.qosText);
+    var after = (p.kind === 'term' && p.promoMonths)
+      ? '<span class="after">' + p.promoMonths + '개월 후 <b>' + E.won(E.afterPriceOf(p)) + '원</b></span>'
+      : (p.kind === 'life' ? '<span class="after after-life">계속 같은 요금</span>'
+        : '<span class="after after-plain">할인 없음</span>');
+    var checked = timeLabel(p.collectedAt || meta.generatedAt);
     return '' +
-      '<li class="card">' +
-        '<div class="c-top">' +
-          '<span class="rank-no">' + (idx + 1) + '</span>' +
-          '<div class="c-meta">' +
-            '<span class="op">' + esc(p.telName) + '</span>' +
-            '<span class="dot">·</span><span>' + esc(p.network) + '망</span>' +
-            (p.tech ? '<span class="dot">·</span><span>' + esc(p.tech) + '</span>' : '') +
-            (p.goods ? '<span class="dot">·</span><span>' + esc(p.goods) + '</span>' : '') +
-            (p.payType === '선불' ? '<span class="tag tag-pre">선불</span>' : '') +
-          '</div>' +
-          '<div class="c-eff"><span class="eff-label">실체감가</span>' +
-            '<strong>' + num(c.monthlyAvg) + '</strong><span class="won">원/월</span></div>' +
+      '<li class="card" data-kind="' + esc(p.kind) + '">' +
+        '<div class="card-top">' +
+          '<span class="op">' + esc(p.operatorName) + '</span>' +
+          '<span class="net">' + esc(p.network || '-') + '망 · ' + esc(p.tech || '-') + (p.payType === '선불' ? ' · 선불' : '') + '</span>' +
+          '<span class="tags">' + kindBadge(p) + eligibilityBadge(p) + '</span>' +
         '</div>' +
-        '<h3 class="c-name">' + esc(p.name) + '</h3>' +
-        '<div class="c-specs">' +
-          '<span class="spec spec-data">' + esc(gbText(p.dataMB, p.dataText, p.qosMbps)) + '</span>' +
-          '<span class="spec">' + esc(voiceText(p)) + '</span>' +
-          '<span class="spec">' + esc(smsText(p)) + '</span>' +
+        '<h3 class="name">' + esc(p.name) + '</h3>' +
+        '<p class="spec"><b>' + esc(dataTxt) + '</b> · 다 쓰면 ' + esc(speed) + '</p>' +
+        '<p class="spec spec-sub">통화 ' + esc(p.voiceText || '-') + ' · 문자 ' + esc(p.smsText || '-') + '</p>' +
+        '<div class="price">' +
+          '<p class="price-main">' + esc(E.priceLine(p)) + '</p>' +
+          after +
         '</div>' +
-        '<div class="c-tags">' + promoHtml + rise +
-          '<span class="tag tag-soft">' + state.months + '개월 총 ' + num(c.total) + '원</span>' +
+        '<p class="avg">' + esc(E.priceNote(p, state.months)) + '</p>' +
+        '<div class="card-foot">' +
+          '<a class="btn-visit" href="' + esc(p.url) + '" target="_blank" rel="noopener nofollow">공식 페이지 보기 ↗</a>' +
+          '<span class="stamp">사업자 공식 페이지 확인 · ' + esc(checked) + '</span>' +
         '</div>' +
-        '<div class="c-price">' +
-          '<div><span class="k">표시요금</span>' + priceLine + '</div>' +
-          '<div><span class="k">정상가</span><span class="v">' + num(c.regularPrice) + '원</span></div>' +
-          '<div><span class="k">정상가 대비 절약</span><span class="v">' + num(c.discountTotal) + '원</span></div>' +
-        '</div>' +
-        (p.publicText && p.publicText !== ' ' ? '<p class="c-raw">' + esc(p.publicText) + '</p>' : '') +
-        '<div class="c-foot">' + opLink + '<span class="src">스마트초이스 등록 정보</span></div>' +
       '</li>';
   }
 
   function render() {
-    var res = E.search(state.data.plans, {
-      months: state.months,
-      network: state.network,
-      dataBand: state.dataBand,
-      sort: state.sort,
-      keyword: state.keyword,
-      voiceUnlimited: state.voiceUnlimited,
-      smsUnlimited: state.smsUnlimited,
-      hidePromoRise: state.hidePromoRise,
-      goods: state.goods
-    });
-    var rows = res.rows.slice(0, state.shown);
-    $('rank').innerHTML = rows.map(renderCard).join('');
-    $('empty').hidden = res.rows.length > 0;
-    $('moreBtn').hidden = res.rows.length <= state.shown;
-    $('moreBtn').textContent = '더 보기 (' + Math.max(0, res.rows.length - state.shown) + '개 남음)';
+    var res = E.search(all, state);
+    $('rank').innerHTML = res.rows.slice(0, state.limit).map(card).join('');
+    $('empty').hidden = res.total !== 0;
+    $('moreBtn').style.display = res.total > state.limit ? '' : 'none';
+    $('moreBtn').textContent = '더 보기 (' + Math.min(state.limit, res.total) + '/' + res.total + ')';
 
-    var s = E.summarize(res.rows.map(function (r) { return r.plan; }));
-    $('summary').innerHTML =
-      '<span>조건에 맞는 요금제 <strong>' + num(res.total) + '개</strong></span>' +
-      (s.min12 != null ? '<span>이 중 12개월 실체감가 최저 <strong>' + num(s.min12) + '원</strong></span>' : '') +
-      '<span>프로모션 포착 <strong>' + num(s.promo) + '개</strong> · 정상가 전환 <strong>' + num(s.promoRise) + '개</strong></span>';
-    $('listNote').textContent = state.months + '개월 유지 기준 · ' + labelOfSort(state.sort);
+    var tabName = { all: '전체', life: '평생요금제', term: '기간할인', regular: '정가' }[state.tab];
+    $('listTitle').textContent = tabName + ' · ' + state.months + '개월 월평균 순';
+    var parts = [];
+    parts.push('조건에 맞는 요금제 <b>' + res.total + '</b>건');
+    if (state.preset !== 'all') {
+      var pr = E.PRESETS.filter(function (x) { return x.key === state.preset; })[0];
+      if (pr) parts.push(pr.label + '(' + pr.sub + ')');
+    }
+    if (state.speed !== 'all') parts.push('다 쓰면 속도 조건');
+    if (state.voiceUnlimited) parts.push('통화 무제한');
+    if (state.network !== 'all') parts.push(state.network + '망');
+    $('summary').innerHTML = parts.join(' · ') +
+      (state.includeRestricted ? '' : ' · <span class="muted">청소년·시니어·복지 요금제 제외</span>');
+    $('listNote').textContent = state.months + '개월 유지 기준 · 월평균 낮은 순';
   }
 
-  function labelOfSort(v) {
-    return ({ effective: '실체감가 낮은 순', regular: '정상가 낮은 순', price: '표시요금 낮은 순',
-      discount: '할인 총액 큰 순', data: '데이터 많은 순' })[v] || '';
+  function renderMeta() {
+    var total = meta.totalCount || all.length;
+    $('sourceBadge').textContent = '사업자 직영몰 직접 확인 · ' + (meta.generatedLabel || '') + ' 기준';
+    var ops = meta.operators || [];
+    var okCount = ops.filter(function (o) { return o.status === 'ok'; }).length;
+    $('countBadge').textContent = total.toLocaleString() + '건 · 사업자 ' + okCount + '/' + ops.length + '곳';
+    $('footStamp').textContent = '데이터 수집 ' + (meta.generatedLabel || '') + ' KST · ' + total + '건';
+    var rows = ops.map(function (o) {
+      return '<tr><td>' + esc(o.name) + '</td><td class="num">' + o.count + '건</td>' +
+        '<td>' + (o.status === 'ok' ? '정상' : '직전 데이터 유지') + '</td>' +
+        '<td class="num">' + esc(o.collectedAt || '-') + '</td>' +
+        '<td class="num">' + (o.skippedCount ? o.skippedCount + '건 제외' : '-') + '</td></tr>';
+    }).join('');
+    $('opsTable').innerHTML =
+      '<table><caption>사업자별 수집 결과</caption><thead><tr>' +
+      '<th>사업자</th><th>판매 중 요금제</th><th>수집 상태</th><th>마지막 확인(KST)</th><th>제외</th>' +
+      '</tr></thead><tbody>' + rows + '</tbody></table>';
   }
 
   function bind() {
-    document.querySelectorAll('.seg').forEach(function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
       b.addEventListener('click', function () {
-        document.querySelectorAll('.seg').forEach(function (x) { x.classList.remove('is-on'); });
-        b.classList.add('is-on');
-        state.months = Number(b.dataset.months);
-        state.shown = PAGE;
-        render();
+        Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (x) {
+          x.classList.remove('is-on'); x.setAttribute('aria-selected', 'false');
+        });
+        b.classList.add('is-on'); b.setAttribute('aria-selected', 'true');
+        state.tab = b.dataset.tab; state.limit = PAGE; render();
       });
     });
-    $('fNetwork').addEventListener('change', function (e) { state.network = e.target.value; state.shown = PAGE; render(); });
-    $('fData').addEventListener('change', function (e) { state.dataBand = e.target.value; state.shown = PAGE; render(); });
-    $('fSort').addEventListener('change', function (e) { state.sort = e.target.value; state.shown = PAGE; render(); });
-    var kwTimer = null;
-    $('fKeyword').addEventListener('input', function (e) {
-      clearTimeout(kwTimer);
-      var v = e.target.value;
-      kwTimer = setTimeout(function () { state.keyword = v; state.shown = PAGE; render(); }, 180);
+    Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (b) {
+      b.addEventListener('click', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (x) { x.classList.remove('is-on'); });
+        b.classList.add('is-on');
+        state.preset = b.dataset.preset; state.limit = PAGE; render();
+      });
     });
-    $('fVoice').addEventListener('change', function (e) { state.voiceUnlimited = e.target.checked; state.shown = PAGE; render(); });
-    $('fSms').addEventListener('change', function (e) { state.smsUnlimited = e.target.checked; state.shown = PAGE; render(); });
-    $('fRise').addEventListener('change', function (e) { state.hidePromoRise = e.target.checked; state.shown = PAGE; render(); });
-    $('fUsim').addEventListener('change', function (e) { state.goods = e.target.checked ? '유심' : 'all'; state.shown = PAGE; render(); });
-    $('moreBtn').addEventListener('click', function () { state.shown += PAGE; render(); });
+    Array.prototype.forEach.call(document.querySelectorAll('.seg'), function (b) {
+      b.addEventListener('click', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('.seg'), function (x) { x.classList.remove('is-on'); });
+        b.classList.add('is-on');
+        state.months = parseInt(b.dataset.months, 10); state.limit = PAGE; render();
+      });
+    });
+    var map = { fPeriod: 'period', fSpeed: 'speed', fNetwork: 'network', fOperator: 'operator', fPrice: 'price', fSort: 'sort' };
+    Object.keys(map).forEach(function (id) {
+      $(id).addEventListener('change', function () {
+        state[map[id]] = this.value; state.limit = PAGE; render();
+      });
+    });
+    $('fKeyword').addEventListener('input', function () {
+      state.keyword = this.value; state.limit = PAGE; render();
+    });
+    $('fVoice').addEventListener('change', function () { state.voiceUnlimited = this.checked; render(); });
+    $('fSms').addEventListener('change', function () { state.smsUnlimited = this.checked; render(); });
+    $('fRestricted').addEventListener('change', function () { state.includeRestricted = this.checked; state.limit = PAGE; render(); });
+    $('moreBtn').addEventListener('click', function () { state.limit += PAGE; render(); });
   }
 
-  function stamp(meta) {
-    $('sourceBadge').textContent = 'KTOA 스마트초이스 공개 데이터 기준 · ' + meta.collectedAt + ' 갱신';
-    var n = meta.byNetwork || {};
-    $('countBadge').textContent = '수집 ' + num(meta.collectedCount) + '건 (SKT ' + num(n['SKT'] || 0) +
-      ' · KT ' + num(n['KT'] || 0) + ' · LGU+ ' + num(n['LGU+'] || 0) + ')';
-    $('srcDetail').textContent = '이번 수집 ' + meta.collectedAt + ' KST · 사업자 ' +
-      Object.keys(meta.byTel || {}).length + '곳 · 프로모션 문구 포착 ' + num(meta.promoKnown) + '건.';
-    $('footStamp').textContent = '데이터 갱신 ' + meta.collectedAt + ' KST';
-    $('listTitle').textContent = '실체감가 순위 · ' + state.months + '개월 유지';
-  }
-
-  function fail(msg) {
-    $('summary').innerHTML = '<span class="err">' + esc(msg) + '</span>';
-    $('sourceBadge').textContent = '데이터를 불러오지 못했습니다';
-  }
-
-  function start() {
-    bind();
-    fetch('plans.json', { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) {
-        state.data = d;
-        stamp(d.meta);
-        document.querySelectorAll('.seg').forEach(function (b) {
-          b.classList.toggle('is-on', Number(b.dataset.months) === state.months);
-        });
-        render();
-      })
-      .catch(function (e) { fail('요금제 데이터를 불러오지 못했습니다 (' + e.message + ')'); });
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-  else start();
+  fetch('plans.json?v=20261217v2')
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      meta = data.meta || {};
+      all = (data.plans || []).map(function (p) {
+        p.collectedAt = p.collectedAt || operatorStamp(p.operator);
+        return p;
+      });
+      function operatorStamp(op) {
+        var o = (meta.operators || []).filter(function (x) { return x.key === op; })[0];
+        return o ? o.fetchedAt : meta.generatedAt;
+      }
+      renderMeta();
+      render();
+      bind();
+    })
+    .catch(function (e) {
+      $('summary').textContent = '데이터를 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요.';
+      console.error(e);
+    });
 })();

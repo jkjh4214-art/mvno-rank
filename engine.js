@@ -1,11 +1,15 @@
-/* MVNO 실체감가 계산 엔진 (의존성 없음 · 브라우저/Node 공용)
+/* 알뜰폰 순위표 계산 엔진 v2 (의존성 없음 · 브라우저/Node 공용)
  *
- * 핵심 개념
- *  - 표시요금(price): 스마트초이스에 지금 표시되는 월 요금(프로모션가일 수 있음)
- *  - 프로모션(promo): 상세 문구에 적힌 할인가·할인개월·정상가. 없으면 null
- *  - 실체감가(monthlyAvg): 유지기간(months) 동안 실제로 내는 총액을 개월수로 나눈 월평균
- *      총액 = 할인가 × min(할인개월, 유지기간) + 정상가 × max(0, 유지기간 − 할인개월)
- *      프로모션 정보가 없으면 표시요금 × 유지기간
+ * 값은 전부 사업자 직영몰이 표시한 숫자다. 엔진이 하는 일은 두 가지뿐이다.
+ *  1) 유지기간(6·12·24개월) 동안의 월평균 계산
+ *  2) 조건(탭·필터)으로 골라 정렬
+ *
+ * plan = {
+ *   price      지금 내는 월 요금        afterPrice  할인 끝난 뒤 월 요금
+ *   listPrice  사업자가 표시한 정가     promoMonths 할인 개월수(기간할인일 때)
+ *   kind       'life' | 'term' | 'regular'
+ *   dataMB, qosMbps, qosText, voiceUnlimited, smsUnlimited ...
+ * }
  */
 (function (root, factory) {
   var api = factory();
@@ -15,118 +19,145 @@
   'use strict';
 
   var HORIZONS = [6, 12, 24];
+  var DEFAULT_HORIZON = 24;
 
-  /** 정상가(프로모션 종료 후 월 요금). 문구에 없으면 표시요금. */
-  function regularPriceOf(plan) {
-    if (plan.promo && plan.promo.regularPrice) return plan.promo.regularPrice;
-    if (plan.regularPrice) return plan.regularPrice;
-    return plan.price;
-  }
-
-  /** 지금 적용 중인 월 요금. */
-  function currentPriceOf(plan) {
-    if (plan.promo && plan.promo.promoPrice) return plan.promo.promoPrice;
-    return plan.price;
-  }
-
-  /**
-   * 유지기간 months 개월을 유지했을 때의 실제 지출.
-   * @returns {{months:number,total:number,monthlyAvg:number,regularPrice:number,
-   *            currentPrice:number,promoMonths:number|null,discountTotal:number,
-   *            postPromoMonthly:number|null,rises:boolean}}
-   */
-  function computeCost(plan, months) {
-    if (!(months > 0)) throw new Error('months must be > 0');
-    var price = currentPriceOf(plan);
-    var regular = regularPriceOf(plan);
-    var promoMonths = plan.promo ? plan.promo.promoMonths : null; // null = 만료 없음(평생) 또는 정보 없음
-    var hasDatedPromo = !!(plan.promo && plan.promo.promoMonths && regular > price);
-    var discounted = hasDatedPromo ? Math.min(promoMonths, months) : months;
-    var full = months - discounted;
-    var total = price * discounted + regular * full;
-    var risesAfter = hasDatedPromo && promoMonths < months;
-    return {
-      months: months,
-      total: total,
-      monthlyAvg: Math.round(total / months),
-      regularPrice: regular,
-      currentPrice: price,
-      promoMonths: hasDatedPromo ? promoMonths : null,
-      discountTotal: Math.max(0, regular * months - total),
-      postPromoMonthly: risesAfter ? regular : null,
-      rises: risesAfter,
-      // 유지기간 안에 정상가로 전환되는가
-    };
-  }
-
-  var DATA_BANDS = [
-    { key: 'all', label: '데이터 전체' },
-    { key: 'qos5', label: 'QoS 5Mbps 이상' },
-    { key: 'qos3', label: 'QoS 3Mbps 이상' },
-    { key: 'qos1', label: 'QoS 1Mbps 이상' },
-    { key: 'qos04', label: 'QoS 400Kbps' },
-    { key: 'gb100', label: '100GB 이상' },
-    { key: 'gb15', label: '15GB 이상' },
-    { key: 'gb7', label: '7GB 이상' },
-    { key: 'lite', label: '라이트 (7GB 미만)' }
+  /* 데이터를 다 쓴 뒤 속도 — 숫자와 생활어를 함께 쓴다 */
+  var SPEEDS = [
+    { key: 's10', mbps: 10, num: '10Mbps', easy: '초고화질·핫스팟 쾌적' },
+    { key: 's5', mbps: 5, num: '5Mbps', easy: '유튜브 고화질(1080p) 쾌적' },
+    { key: 's3', mbps: 3, num: '3Mbps', easy: '유튜브 HD(720p)·SNS 무난' },
+    { key: 's1', mbps: 1, num: '1Mbps', easy: '카톡·웹·유튜브 저화질(480p)' },
+    { key: 's04', mbps: 0.4, num: '400Kbps', easy: '카톡 글자만 · 사진 느림' }
   ];
 
-  function dataMBOf(plan) {
-    if (typeof plan.dataMB === 'number' && plan.dataMB > 0) return plan.dataMB;
-    return 0;
+  /* 쓰는 양 프리셋 */
+  var PRESETS = [
+    { key: 'wifi', label: '와이파이 위주', sub: '1~6GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 1024 && mb < 7 * 1024; } },
+    { key: 'web', label: '웹서핑·카톡', sub: '7~15GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 7 * 1024 && mb < 20 * 1024; } },
+    { key: 'video', label: '영상 하루 1시간', sub: '20~37GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 20 * 1024 && mb < 50 * 1024; } },
+    { key: 'unlimited', label: '무제한', sub: '다 쓰면 1~5Mbps', test: function (p) { return p.qosMbps >= 1 && p.qosMbps <= 5; } }
+  ];
+
+  var KIND_LABEL = { life: '평생요금제', term: '기간할인', regular: '정가' };
+
+  /* ------------------------------------------------------------ 계산 */
+
+  /** 할인 끝난 뒤 월 요금 */
+  function afterPriceOf(p) {
+    return typeof p.afterPrice === 'number' ? p.afterPrice : p.price;
   }
 
-  function matchesDataBand(plan, band) {
-    var mb = dataMBOf(plan);
-    var qos = plan.qosMbps || 0;
-    switch (band) {
-      case 'qos5': return qos >= 5;
-      case 'qos3': return qos >= 3;
-      case 'qos1': return qos >= 1;
-      case 'qos04': return qos > 0 && qos < 1;
-      case 'gb100': return mb >= 100 * 1024;
-      case 'gb15': return mb >= 15 * 1024;
-      case 'gb7': return mb >= 7 * 1024;
-      case 'lite': return mb < 7 * 1024;
-      default: return true;
+  /** 유지기간 h 개월 총액 */
+  function totalCost(p, h) {
+    if (!(h > 0)) throw new Error('h must be > 0');
+    if (p.kind === 'term' && p.promoMonths) {
+      var n = Math.min(p.promoMonths, h);
+      return p.price * n + afterPriceOf(p) * (h - n);
     }
+    return p.price * h;
   }
 
-  function normText(s) {
+  /** 유지기간 h 개월 월평균 */
+  function monthlyAvg(p, h) {
+    return Math.round(totalCost(p, h) / h);
+  }
+
+  /** 유지기간 안에 요금이 오르는가 */
+  function risesWithin(p, h) {
+    return !!(p.kind === 'term' && p.promoMonths && p.promoMonths < h);
+  }
+
+  /* ------------------------------------------------------------ 필터 */
+
+  function kindOf(p) {
+    return p.kind || 'regular';
+  }
+
+  function matchesTab(p, tab) {
+    if (!tab || tab === 'all') return true;
+    return kindOf(p) === tab;
+  }
+
+  /** 할인기간 세부 필터: life / ge12 / 6to12 / 1to6 / none */
+  function matchesPeriod(p, key) {
+    if (!key || key === 'all') return true;
+    var k = kindOf(p);
+    if (key === 'life') return k === 'life';
+    if (key === 'none') return k === 'regular';
+    if (k !== 'term' || !p.promoMonths) return false;
+    if (key === 'ge12') return p.promoMonths >= 12;
+    if (key === '6to12') return p.promoMonths >= 6 && p.promoMonths < 12;
+    if (key === '1to6') return p.promoMonths > 0 && p.promoMonths < 6;
+    return true;
+  }
+
+  function matchesPreset(p, key) {
+    if (!key || key === 'all') return true;
+    for (var i = 0; i < PRESETS.length; i++) {
+      if (PRESETS[i].key === key) return PRESETS[i].test(p);
+    }
+    return true;
+  }
+
+  /** 속도 필터: 'min1' 'min3' 'min5' 'only04' 'charged'(다 쓰면 추가요금) */
+  function matchesSpeed(p, key) {
+    if (!key || key === 'all') return true;
+    var q = p.qosMbps || 0;
+    if (key === 'min1') return q >= 1;
+    if (key === 'min3') return q >= 3;
+    if (key === 'min5') return q >= 5;
+    if (key === 'only04') return q > 0 && q < 1;
+    if (key === 'charged') return !q;
+    return true;
+  }
+
+  function matchesPrice(p, key) {
+    if (!key || key === 'all') return true;
+    if (key === 'under10000') return p.price <= 10000;
+    if (key === 'under20000') return p.price <= 20000;
+    if (key === 'under30000') return p.price <= 30000;
+    return true;
+  }
+
+  function norm(s) {
     return (s || '').toString().toLowerCase().replace(/\s+/g, '');
   }
 
   /**
-   * @param {Array} plans data/plans.json 의 plans 배열
-   * @param {Object} opt {months, network, dataBand, voiceUnlimited, smsUnlimited, keyword, sort, hidePromoRise, limit}
+   * @param {Array} plans
+   * @param {Object} opt {tab, period, preset, speed, price, network, operator,
+   *                      voiceUnlimited, smsUnlimited, keyword, includeRestricted,
+   *                      months, sort, limit}
    */
   function search(plans, opt) {
     opt = opt || {};
-    var months = HORIZONS.indexOf(opt.months) >= 0 ? opt.months : 12;
-    var kw = normText(opt.keyword);
+    var months = HORIZONS.indexOf(opt.months) >= 0 ? opt.months : DEFAULT_HORIZON;
+    var kw = norm(opt.keyword);
     var out = [];
     for (var i = 0; i < plans.length; i++) {
       var p = plans[i];
+      if (!opt.includeRestricted && p.eligibility && p.eligibility !== 'all') continue;
+      if (!matchesTab(p, opt.tab)) continue;
+      if (!matchesPeriod(p, opt.period)) continue;
+      if (!matchesPreset(p, opt.preset)) continue;
+      if (!matchesSpeed(p, opt.speed)) continue;
+      if (!matchesPrice(p, opt.price)) continue;
       if (opt.network && opt.network !== 'all' && p.network !== opt.network) continue;
-      if (opt.dataBand && !matchesDataBand(p, opt.dataBand)) continue;
-      if (opt.voiceUnlimited && p.voiceMin !== -1) continue;
-      if (opt.smsUnlimited && p.smsFree !== -1) continue;
-      if (opt.goods && opt.goods !== 'all' && (p.goods || '').indexOf(opt.goods) < 0) continue;
+      if (opt.operator && opt.operator !== 'all' && p.operator !== opt.operator) continue;
+      if (opt.voiceUnlimited && !p.voiceUnlimited) continue;
+      if (opt.smsUnlimited && !p.smsUnlimited) continue;
       if (kw) {
-        var hay = normText(p.telName + ' ' + p.name + ' ' + p.dataText + ' ' + p.benefits.join(' '));
+        var hay = norm(p.name + ' ' + p.operatorName + ' ' + p.dataText + ' ' + (p.qosText || ''));
         if (hay.indexOf(kw) < 0) continue;
       }
-      var cost = computeCost(p, months);
-      if (opt.hidePromoRise && cost.rises) continue;
-      out.push({ plan: p, cost: cost });
+      out.push({ plan: p, avg: monthlyAvg(p, months), total: totalCost(p, months), rises: risesWithin(p, months) });
     }
-    var sort = opt.sort || 'effective';
+    var sort = opt.sort || 'avg';
     out.sort(function (a, b) {
-      if (sort === 'effective') return a.cost.monthlyAvg - b.cost.monthlyAvg || a.plan.price - b.plan.price;
-      if (sort === 'regular') return a.cost.regularPrice - b.cost.regularPrice || a.cost.monthlyAvg - b.cost.monthlyAvg;
-      if (sort === 'price') return a.plan.price - b.plan.price || a.plan.price - b.plan.price;
-      if (sort === 'discount') return b.cost.discountTotal - a.cost.discountTotal || a.cost.monthlyAvg - b.cost.monthlyAvg;
-      if (sort === 'data') return dataMBOf(b.plan) - dataMBOf(a.plan) || a.cost.monthlyAvg - b.cost.monthlyAvg;
+      if (sort === 'avg') return a.avg - b.avg || a.plan.price - b.plan.price;
+      if (sort === 'first') return a.plan.price - b.plan.price || a.avg - b.avg;
+      if (sort === 'data') return (b.plan.dataMB || 0) - (a.plan.dataMB || 0) || a.avg - b.avg;
+      if (sort === 'list') return (a.plan.listPrice || 0) - (b.plan.listPrice || 0) || a.avg - b.avg;
       return 0;
     });
     var total = out.length;
@@ -134,29 +165,83 @@
     return { months: months, total: total, rows: out };
   }
 
-  /** 화면 요약용 통계 */
   function summarize(plans) {
-    var networks = {};
-    var promo = 0, promoRise = 0, minPrice = null;
+    var kinds = { life: 0, term: 0, regular: 0 };
+    var ops = {};
     for (var i = 0; i < plans.length; i++) {
-      var p = plans[i];
-      networks[p.network] = (networks[p.network] || 0) + 1;
-      if (p.promo) promo++;
-      if (p.promo && p.promo.promoMonths && regularPriceOf(p) > currentPriceOf(p)) promoRise++;
-      var c = computeCost(p, 12).monthlyAvg;
-      if (minPrice === null || c < minPrice) minPrice = c;
+      kinds[kindOf(plans[i])] = (kinds[kindOf(plans[i])] || 0) + 1;
+      ops[plans[i].operatorName] = (ops[plans[i].operatorName] || 0) + 1;
     }
-    return { count: plans.length, networks: networks, promo: promo, promoRise: promoRise, min12: minPrice };
+    return { count: plans.length, kinds: kinds, operators: ops };
+  }
+
+  /* ------------------------------------------------------------ 표기 */
+
+  function won(n) {
+    return (n == null || isNaN(n)) ? '-' : Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+
+  /** 데이터 표기: 7GB / 500MB (+매일 2GB) */
+  function dataLabel(p) {
+    var mb = p.dataMB || 0;
+    if (!mb) return '데이터 없음';
+    if (mb < 1024) return mb + 'MB';
+    var g = mb / 1024;
+    var txt = (Math.round(g) === g ? g : Math.round(g * 10) / 10) + 'GB';
+    return txt;
+  }
+
+  /** 다 쓴 뒤 속도 생활어 */
+  function speedLabel(qosMbps, qosText) {
+    if (!qosMbps) return '다 쓰면 추가요금';
+    for (var i = 0; i < SPEEDS.length; i++) {
+      var s = SPEEDS[i];
+      if (Math.abs(s.mbps - qosMbps) < 0.01) return s.num + ' · ' + s.easy;
+    }
+    return (qosText || (qosMbps + 'Mbps')) + ' 계속';
+  }
+
+  /** 카드 큰 숫자 줄 */
+  function priceLine(p) {
+    if (p.kind === 'term' && p.promoMonths) {
+      return '월 ' + won(p.price) + '원 → ' + p.promoMonths + '개월 후 ' + won(afterPriceOf(p)) + '원';
+    }
+    return '월 ' + won(p.price) + '원';
+  }
+
+  function priceNote(p, h) {
+    var H = h || DEFAULT_HORIZON;
+    if (p.kind === 'term' && p.promoMonths) {
+      return H + '개월 월평균 ' + won(monthlyAvg(p, H)) + '원 · ' + H + '개월 총 ' + won(totalCost(p, H)) + '원';
+    }
+    if (p.kind === 'life') {
+      return '계속 같은 요금 · ' + H + '개월 총 ' + won(totalCost(p, H)) + '원';
+    }
+    return '할인 없음(정가) · ' + H + '개월 총 ' + won(totalCost(p, H)) + '원';
   }
 
   return {
     HORIZONS: HORIZONS,
-    DATA_BANDS: DATA_BANDS,
-    computeCost: computeCost,
-    currentPriceOf: currentPriceOf,
-    regularPriceOf: regularPriceOf,
-    matchesDataBand: matchesDataBand,
+    DEFAULT_HORIZON: DEFAULT_HORIZON,
+    SPEEDS: SPEEDS,
+    PRESETS: PRESETS,
+    KIND_LABEL: KIND_LABEL,
+    afterPriceOf: afterPriceOf,
+    totalCost: totalCost,
+    monthlyAvg: monthlyAvg,
+    risesWithin: risesWithin,
+    kindOf: kindOf,
+    matchesTab: matchesTab,
+    matchesPeriod: matchesPeriod,
+    matchesPreset: matchesPreset,
+    matchesSpeed: matchesSpeed,
+    matchesPrice: matchesPrice,
     search: search,
-    summarize: summarize
+    summarize: summarize,
+    won: won,
+    dataLabel: dataLabel,
+    speedLabel: speedLabel,
+    priceLine: priceLine,
+    priceNote: priceNote
   };
 });

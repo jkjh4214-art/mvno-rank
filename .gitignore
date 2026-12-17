@@ -1,0 +1,6 @@
+# 대용량 원본 스냅샷 (scripts/fetch_direct.py 로 다시 만들 수 있음)
+data/raw/freet_details.json
+data/raw/sk7_details.json
+data/fetch_summary.json
+__pycache__/
+*.pyc

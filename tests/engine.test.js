@@ -1,0 +1,169 @@
+/* 알뜰폰 순위표 엔진 테스트 v2 — 손계산 기대값 기준 */
+(function () {
+  'use strict';
+  var E = (typeof MvnoEngine !== 'undefined') ? MvnoEngine
+    : (typeof module === 'object' ? require('../engine.js') : null);
+  var pass = 0, fail = 0, msgs = [];
+
+  function ok(cond, name, extra) {
+    if (cond) { pass++; }
+    else { fail++; msgs.push('FAIL ' + name + (extra ? ' :: ' + extra : '')); }
+  }
+  function eq(a, b, name) { ok(a === b, name, 'got ' + JSON.stringify(a) + ' want ' + JSON.stringify(b)); }
+
+  /* ---------- 1. 월평균 계산 (손계산) ---------- */
+  var term = { kind: 'term', price: 10, afterPrice: 5500, promoMonths: 10, listPrice: 28600 };
+  eq(E.totalCost(term, 6), 60, 'term 6개월 총액 10×6=60');
+  eq(E.monthlyAvg(term, 6), 10, 'term 6개월 월평균 10');
+  eq(E.totalCost(term, 12), 11100, 'term 12개월 총액 10×10+5500×2=11,100');
+  eq(E.monthlyAvg(term, 12), 925, 'term 12개월 월평균 925');
+  eq(E.totalCost(term, 24), 77100, 'term 24개월 총액 10×10+5500×14=77,100');
+  eq(E.monthlyAvg(term, 24), 3213, 'term 24개월 월평균 3,213 (3,212.5 반올림)');
+
+  var life = { kind: 'life', price: 1900, afterPrice: 1900, listPrice: 6490 };
+  eq(E.monthlyAvg(life, 6), 1900, 'life 6개월');
+  eq(E.monthlyAvg(life, 24), 1900, 'life 24개월');
+  eq(E.totalCost(life, 24), 45600, 'life 24개월 총액 45,600');
+
+  var regular = { kind: 'regular', price: 28600, afterPrice: 28600, listPrice: 28600 };
+  eq(E.monthlyAvg(regular, 12), 28600, 'regular 12개월');
+
+  var longTerm = { kind: 'term', price: 1000, afterPrice: 30000, promoMonths: 24 };
+  eq(E.monthlyAvg(longTerm, 6), 1000, '할인 24개월 > 유지 6개월이면 전부 할인가');
+  eq(E.monthlyAvg(longTerm, 24), 1000, '할인 24개월 = 유지 24개월이면 전부 할인가');
+
+  eq(E.risesWithin(term, 6), false, '6개월엔 인상 없음');
+  eq(E.risesWithin(term, 12), true, '12개월엔 인상');
+  eq(E.risesWithin(life, 24), false, '평생요금제는 인상 없음');
+  eq(E.risesWithin(regular, 24), false, '정가는 인상 없음');
+
+  /* ---------- 2. 표기 ---------- */
+  eq(E.won(1900), '1,900', 'won 1900');
+  eq(E.won(77100), '77,100', 'won 77100');
+  eq(E.dataLabel({ dataMB: 7168 }), '7GB', 'dataLabel 7GB');
+  eq(E.dataLabel({ dataMB: 512 }), '512MB', 'dataLabel 512MB');
+  eq(E.dataLabel({ dataMB: 0 }), '데이터 없음', 'dataLabel 없음');
+  eq(E.dataLabel({ dataMB: 30720 }), '30GB', 'dataLabel 30GB');
+  eq(E.speedLabel(0.4, '400Kbps'), '400Kbps · 카톡 글자만 · 사진 느림', 'speedLabel 400Kbps');
+  eq(E.speedLabel(1, '1Mbps'), '1Mbps · 카톡·웹·유튜브 저화질(480p)', 'speedLabel 1Mbps');
+  eq(E.speedLabel(3, '3Mbps'), '3Mbps · 유튜브 HD(720p)·SNS 무난', 'speedLabel 3Mbps');
+  eq(E.speedLabel(5, '5Mbps'), '5Mbps · 유튜브 고화질(1080p) 쾌적', 'speedLabel 5Mbps');
+  eq(E.speedLabel(10, '10Mbps'), '10Mbps · 초고화질·핫스팟 쾌적', 'speedLabel 10Mbps');
+  eq(E.speedLabel(null, null), '다 쓰면 추가요금', 'speedLabel 추가요금');
+  eq(E.priceLine(term), '월 10원 → 10개월 후 5,500원', 'priceLine 기간할인');
+  eq(E.priceLine(life), '월 1,900원', 'priceLine 평생');
+  eq(E.priceNote(term, 24).indexOf('24개월 월평균 3,213원') === 0, true, 'priceNote 월평균 문구');
+
+  /* ---------- 3. 필터 ---------- */
+  eq(E.matchesTab(term, 'term'), true, '탭 기간할인');
+  eq(E.matchesTab(term, 'life'), false, '탭 평생요금제');
+  eq(E.matchesTab(regular, 'regular'), true, '탭 정가');
+  eq(E.matchesTab(term, 'all'), true, '탭 전체');
+
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 24 }, 'ge12'), true, '기간 12개월 이상');
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 12 }, 'ge12'), true, '기간 12개월 경계');
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 7 }, '6to12'), true, '기간 6~12');
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 6 }, '6to12'), true, '기간 6~12 경계');
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 5 }, '1to6'), true, '기간 1~6');
+  eq(E.matchesPeriod({ kind: 'life' }, 'life'), true, '기간 평생할인');
+  eq(E.matchesPeriod({ kind: 'regular' }, 'none'), true, '기간 할인 없음');
+  eq(E.matchesPeriod({ kind: 'term', promoMonths: 7 }, 'life'), false, '기간할인은 평생 아님');
+
+  eq(E.matchesPreset({ dataMB: 1024 }, 'wifi'), true, '프리셋 와이파이 1GB 경계');
+  eq(E.matchesPreset({ dataMB: 6144 }, 'wifi'), true, '프리셋 와이파이 6GB');
+  eq(E.matchesPreset({ dataMB: 7168 }, 'wifi'), false, '프리셋 와이파이 7GB 제외');
+  eq(E.matchesPreset({ dataMB: 7168 }, 'web'), true, '프리셋 웹 7GB');
+  eq(E.matchesPreset({ dataMB: 20480 }, 'web'), false, '프리셋 웹 20GB 제외');
+  eq(E.matchesPreset({ dataMB: 20480 }, 'video'), true, '프리셋 영상 20GB');
+  eq(E.matchesPreset({ dataMB: 37888 }, 'video'), true, '프리셋 영상 37GB');
+  eq(E.matchesPreset({ dataMB: 51200 }, 'video'), false, '프리셋 영상 50GB 제외');
+  eq(E.matchesPreset({ dataMB: 10240, qosMbps: 3 }, 'unlimited'), true, '프리셋 무제한 3Mbps');
+  eq(E.matchesPreset({ dataMB: 10240, qosMbps: null }, 'unlimited'), false, '프리셋 무제한 추가요금 제외');
+
+  eq(E.matchesSpeed({ qosMbps: 0.4 }, 'only04'), true, '속도 400Kbps');
+  eq(E.matchesSpeed({ qosMbps: 1 }, 'min1'), true, '속도 1Mbps 이상');
+  eq(E.matchesSpeed({ qosMbps: 0.4 }, 'min1'), false, '속도 400Kbps는 1Mbps 미만');
+  eq(E.matchesSpeed({ qosMbps: null }, 'charged'), true, '속도 추가요금');
+  eq(E.matchesSpeed({ qosMbps: 3 }, 'charged'), false, '속도 3Mbps는 추가요금 아님');
+
+  eq(E.matchesPrice({ price: 10000 }, 'under10000'), true, '가격 1만원 이하 경계');
+  eq(E.matchesPrice({ price: 10900 }, 'under10000'), false, '가격 1만원 초과');
+
+  /* ---------- 4. 검색·정렬 ---------- */
+  var sample = [
+    { name: 'A 평생', operator: 'freet', operatorName: '프리티', network: 'SKT', kind: 'life', price: 1900, afterPrice: 1900, dataMB: 512, qosMbps: null, voiceUnlimited: false, smsUnlimited: false, eligibility: 'all' },
+    { name: 'B 기간', operator: 'mobing', operatorName: '모빙', network: 'KT', kind: 'term', price: 10, afterPrice: 5500, promoMonths: 10, dataMB: 5120, qosMbps: 1, voiceUnlimited: true, smsUnlimited: true, eligibility: 'all' },
+    { name: 'C 정가', operator: 'hello', operatorName: 'LG헬로모바일', network: 'LGU+', kind: 'regular', price: 28600, afterPrice: 28600, dataMB: 30720, qosMbps: 5, voiceUnlimited: true, smsUnlimited: true, eligibility: 'all' },
+    { name: 'D 시니어', operator: 'sk7', operatorName: 'SK세븐모바일', network: 'SKT', kind: 'life', price: 3900, afterPrice: 3900, dataMB: 1024, qosMbps: null, voiceUnlimited: false, smsUnlimited: false, eligibility: 'senior' }
+  ];
+  var r1 = E.search(sample, { months: 24 });
+  eq(r1.total, 3, '기본 검색은 가입대상 제한 제외');
+  eq(r1.rows[0].plan.name, 'A 평생', '월평균 낮은 순 1위 A');
+  eq(r1.rows[1].avg, 3213, '2위 B 월평균 3,213');
+  eq(r1.rows[2].plan.name, 'C 정가', '3위 C');
+  var r2 = E.search(sample, { months: 6 });
+  eq(r2.rows[0].avg, 10, '6개월이면 B가 10원');
+  eq(r2.rows[0].plan.name, 'B 기간', '6개월 기준 1위 B');
+  eq(r2.rows[1].plan.name, 'A 평생', '6개월 기준 2위 A');
+  var r3 = E.search(sample, { includeRestricted: true });
+  eq(r3.total, 4, '대상 제한 포함하면 4건');
+  var r4 = E.search(sample, { tab: 'life', includeRestricted: true });
+  eq(r4.total, 2, '평생 탭 2건(대상 제한 포함)');
+  eq(E.search(sample, { tab: 'life' }).total, 1, '평생 탭 기본은 대상 제한 제외');
+  var r5 = E.search(sample, { network: 'KT' });
+  eq(r5.total, 1, 'KT망 1건');
+  var r6 = E.search(sample, { operator: 'sk7', includeRestricted: true });
+  eq(r6.total, 1, '통신사 필터');
+  var r7 = E.search(sample, { voiceUnlimited: true });
+  eq(r7.total, 2, '통화 무제한 2건');
+  var r8 = E.search(sample, { keyword: '평생' });
+  eq(r8.total, 1, '키워드 검색');
+  var r9 = E.search(sample, { sort: 'first' });
+  eq(r9.rows[0].plan.price, 10, '첫 달 요금 정렬');
+  var r10 = E.search(sample, { sort: 'data' });
+  eq(r10.rows[0].plan.dataMB, 30720, '데이터 많은 순');
+  var r11 = E.search(sample, { limit: 2 });
+  eq(r11.rows.length, 2, 'limit 잘라내기');
+  eq(r11.total, 3, 'limit 와도 total은 전체 건수');
+  var r12 = E.search(sample, { period: 'none' });
+  eq(r12.total, 1, '할인 없음 필터');
+
+  var sum = E.summarize(sample);
+  eq(sum.count, 4, 'summarize count');
+  eq(sum.kinds.life, 2, 'summarize life');
+  eq(sum.kinds.term, 1, 'summarize term');
+
+  /* ---------- 5. 실제 데이터 불변식 ---------- */
+  if (typeof MVNO_DATA !== 'undefined') {
+    var plans = MVNO_DATA.plans || [];
+    ok(plans.length > 600, '실데이터 600건 이상', plans.length);
+    var bad = 0, termBad = 0, lifeBad = 0, avgBad = 0, urlBad = 0;
+    for (var i = 0; i < plans.length; i++) {
+      var p = plans[i];
+      if (!p.url || p.url.indexOf('https://') !== 0) urlBad++;
+      if (!p.network || !p.operator || !p.name) bad++;
+      if (p.kind === 'term') {
+        if (!(p.promoMonths > 0) || !(p.afterPrice > p.price)) termBad++;
+      } else if (p.kind === 'life') {
+        if (p.afterPrice !== p.price) lifeBad++;
+      }
+      var a6 = E.monthlyAvg(p, 6), a12 = E.monthlyAvg(p, 12), a24 = E.monthlyAvg(p, 24);
+      if (p.avg6 !== undefined && (a6 !== p.avg6 || a12 !== p.avg12 || a24 !== p.avg24)) avgBad++;
+      if (p.kind === 'term' && a6 > a24 + 1 && p.promoMonths >= 6) avgBad++;
+    }
+    eq(bad, 0, '필수 필드 누락 0건');
+    eq(urlBad, 0, 'https 직링크 0건 누락');
+    eq(termBad, 0, '기간할인 정합성(개월수>0, 인상) 0건 위반');
+    eq(lifeBad, 0, '평생요금제 정합성(가격 불변) 0건 위반');
+    eq(avgBad, 0, 'build_data 월평균과 엔진 계산 불일치 0건');
+    var kinds = E.summarize(plans).kinds;
+    ok(kinds.life > 200, '평생요금제 200건 이상', kinds.life);
+    ok(kinds.term > 200, '기간할인 200건 이상', kinds.term);
+  } else {
+    msgs.push('NOTE 실제 데이터(MVNO_DATA) 없이 엔진 테스트만 실행');
+  }
+
+  console.log(msgs.join('\n'));
+  console.log('RESULT pass=' + pass + ' fail=' + fail);
+  if (typeof process !== 'undefined' && process.exit) process.exit(fail ? 1 : 0);
+})();
