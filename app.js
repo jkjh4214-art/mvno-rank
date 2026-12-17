@@ -47,6 +47,7 @@
     var p = row.plan;
     var dataTxt = E.dataLabel(p);
     var speed = E.speedLabel(p.qosMbps, p.qosText);
+    var speedTxt = p.qosMbps ? ('다 쓰면 ' + speed) : speed;
     var after = (p.kind === 'term' && p.promoMonths)
       ? '<span class="after">' + p.promoMonths + '개월 후 <b>' + E.won(E.afterPriceOf(p)) + '원</b></span>'
       : (p.kind === 'life' ? '<span class="after after-life">계속 같은 요금</span>'
@@ -60,7 +61,7 @@
           '<span class="tags">' + kindBadge(p) + eligibilityBadge(p) + '</span>' +
         '</div>' +
         '<h3 class="name">' + esc(p.name) + '</h3>' +
-        '<p class="spec"><b>' + esc(dataTxt) + '</b> · 다 쓰면 ' + esc(speed) + '</p>' +
+        '<p class="spec"><b>' + esc(dataTxt) + '</b> · ' + esc(speedTxt) + '</p>' +
         '<p class="spec spec-sub">통화 ' + esc(p.voiceText || '-') + ' · 문자 ' + esc(p.smsText || '-') + '</p>' +
         '<div class="price">' +
           '<p class="price-main">' + esc(E.priceLine(p)) + '</p>' +
@@ -155,7 +156,7 @@
     $('moreBtn').addEventListener('click', function () { state.limit += PAGE; render(); });
   }
 
-  fetch('plans.json?v=20261217v2')
+  fetch('plans.json?v=20261217v3')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       meta = data.meta || {};
