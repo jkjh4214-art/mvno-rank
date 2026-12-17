@@ -429,3 +429,584 @@ def _qos_mbps(text):
         return None
     v = float(m.group(1))
     return v / 1000.0 if m.group(2) == 'kbps' else v
+
+# ================================================================ v2.1 확장 사업자
+# 원칙은 앞과 같다. 사업자가 표시한 값만 쓰고, 할인 종료 시점을 확인할 수 없는 요금제는 넣지 않는다.
+
+def _gb_text(mb):
+    if mb >= 1024:
+        g = mb / 1024.0
+        return ('%g' % g) + 'GB'
+    return '%dMB' % int(mb)
+
+
+def _tech_of(name):
+    """이름의 '5G' 는 앞에 숫자가 붙은 '15GB'와 구분한다."""
+    if re.search(r'(^|[^0-9A-Za-z.])5G(?!B)', name or ''):
+        return '5G'
+    return 'LTE'
+
+
+def _mk_data(base_mb, daily_mb=0, qos_mbps=None):
+    """표준 데이터 표기 + dataMB(일 제공량 포함) + qos 값."""
+    parts = []
+    if base_mb:
+        parts.append(_gb_text(base_mb))
+    if daily_mb:
+        parts.append('매일 ' + _gb_text(daily_mb))
+    text = '+'.join(parts) if parts else '데이터 없음'
+    qtext = None
+    if qos_mbps:
+        qtext = ('%gMbps' % qos_mbps)
+        text += '+' + qtext
+    return text, int(base_mb + daily_mb), qtext, qos_mbps
+
+
+def _split_data_text(text):
+    """'11GB+일2GB+3Mbps' · '100GB+최대5Mbps' → (base_mb, daily_mb, qos_mbps)"""
+    t = (text or '').replace(',', '')
+    t = re.sub(r'<[^>]+>', ' ', t)
+    t = re.sub(r'\(\s*최대[^)]*\)', ' ', t)  # '(최대 170GB)' 같은 상한 표기는 기본 제공량이 아니다
+    daily = 0
+    m = re.search(r'(?:매일|일)\s*([\d.]+)\s*(GB|G|MB)', t, re.I)
+    m_after = re.search(r'([\d.]+)\s*(GB|G|MB)\s*/\s*일', t, re.I)
+    if m:
+        daily = int(round(float(m.group(1)) * (1024 if m.group(2).upper() != 'MB' else 1)))
+    elif m_after:
+        daily = int(round(float(m_after.group(1)) * (1024 if m_after.group(2).upper() != 'MB' else 1)))
+    base = 0
+    for m2 in re.finditer(r'([\d.]+)\s*(GB|G|MB)(?!ps)', t, re.I):
+        if m and m.start() <= m2.start() < m.end():
+            continue  # 일 제공량으로 이미 센 숫자
+        if m_after and m_after.start() <= m2.start() < m_after.end():
+            continue
+        base = int(round(float(m2.group(1)) * (1024 if m2.group(2).upper() != 'MB' else 1)))
+        break
+    qos = None
+    m3 = re.search(r'([\d.]+)\s*(mbps|kbps)', t, re.I)
+    if m3:
+        qos = float(m3.group(1))
+        if m3.group(2).lower() == 'kbps':
+            qos = qos / 1000.0
+    return base, daily, qos
+
+
+def _voice_sms(text, unlimited_word='기본제공'):
+    t = (text or '').strip()
+    if not t:
+        return '없음', False
+    if unlimited_word in t or t in ('무제한', '기본'):
+        return '무제한', True
+    m = re.search(r'([\d,]+)\s*(분|건|개)', t)
+    if m:
+        if _int(m.group(1), 0) == 0:
+            return '없음', False
+        return '%s%s' % (m.group(1), m.group(2)), False
+    if t.startswith('0'):
+        return '없음', False
+    return t, False
+
+
+# ---------------------------------------------------------------- 비즈인모바일
+
+BIZIN_NET = {'KT망': 'KT', 'SKT망': 'SKT', 'LGU+망': 'LGU+', 'LGU망': 'LGU+', 'LG U+망': 'LGU+'}
+BIZIN_SPECIAL = re.compile(r'(특판|경찰|라이더)')
+BIZIN_CHANNEL = re.compile(r'(모요only|\[폰비\]|노란마켓|마이알뜰폰|세모통)')
+
+
+def parse_bizinm(rows):
+    out, skipped = [], []
+    for r in rows:
+        code = (r.get('GDCD') or '').strip()
+        name = (r.get('GDNM') or '').strip()
+        basic = _int(r.get('TT_AMT'))
+        price = _int(r.get('AMT_MONTHLY'))
+        period = (r.get('PERIOD') or '').strip()
+        if not code or basic is None or price is None:
+            skipped.append((code or '-', name, 'no price'))
+            continue
+        if BIZIN_SPECIAL.search(name):
+            skipped.append((code, name, '가입 대상 제한(특판)'))
+            continue
+        if BIZIN_CHANNEL.search(name):
+            skipped.append((code, name, '채널 전용(직영몰 가입 불가)'))
+            continue
+        if period == '평생':
+            kind, months, after = 'life', None, price
+        else:
+            m = re.match(r'(\d+)\s*개월\s*차부터', period)
+            if m:
+                after = _int(r.get('AMT_DISCOUNT'))
+                if after is None:
+                    skipped.append((code, name, '할인 종료 후 요금 없음'))
+                    continue
+                kind, months = 'term', int(m.group(1))
+            elif price == basic:
+                kind, months, after = 'regular', None, basic
+            else:
+                skipped.append((code, name, '할인기간 표기 확인 불가(%s)' % (period or '없음')))
+                continue
+        if price > basic or after < price:
+            skipped.append((code, name, '가격 관계 이상'))
+            continue
+        base, daily, qos = _split_data_text(r.get('SEEDATA'))
+        qos_from_field = _int(r.get('QOSAMT'))
+        if qos is None and r.get('QOSFG') == '1' and qos_from_field:
+            qos = qos_from_field / 1000.0
+        data_text, data_mb, qos_text, qos_mbps = _mk_data(base, daily, qos)
+        voice_text, voice_unlim = _voice_sms(r.get('SEEVOICE'))
+        sms_text, sms_unlim = _voice_sms(r.get('SEELETTER'))
+        net = BIZIN_NET.get((r.get('EVNTTAGNM1') or '').strip(), 'KT')
+        out.append(dict(
+            id='bizinm-' + code,
+            operator='bizinm',
+            operatorName='비즈인모바일',
+            network=net,
+            tech=_tech_of(name),
+            name=name,
+            price=price,
+            afterPrice=after,
+            listPrice=basic,
+            promoMonths=months,
+            kind=kind,
+            dataText=data_text,
+            dataMB=data_mb,
+            qosText=qos_text,
+            qosMbps=qos_mbps,
+            voiceText=voice_text,
+            voiceUnlimited=voice_unlim,
+            smsText=sms_text,
+            smsUnlimited=sms_unlim,
+            payType='후불',
+            url='https://bizinm.co.kr/view/plan/phone_plan.aspx',
+            eligibility=eligibility_of(name),
+        ))
+    return out, skipped
+
+
+# ---------------------------------------------------------------- 쉐이크모바일
+
+SHAKE_END_PAT = re.compile(r'(\d+)\s*개월차부터\s*([\d,]+)\s*원')
+
+
+def parse_shake(rows, end_prices):
+    """rows: getTG01ByLtediv 응답 / end_prices: {gdcd: 상세에서 확인한 할인 종료 후 요금}"""
+    out, skipped = [], []
+    for p in rows:
+        gdcd = (p.get('gdcd') or '').strip()
+        if not re.match(r'^PL[0-9A-Z_]+$', gdcd):
+            skipped.append((gdcd or (p.get('ngdcd') or '-'), (p.get('gdnm') or '').strip(), '상품코드 없음(중복 행)'))
+            continue
+        code = gdcd
+        name = (p.get('gdnm') or '').strip()
+        amt = _int(p.get('amt'))
+        price = _int(p.get('tt_AMT'))
+        promo = _int(p.get('promo_MM'), 0) or 0
+        life = _int(p.get('life_TIME_DISCOUNT'), 0) or 0
+        if not code or amt is None or price is None:
+            skipped.append((code or '-', name, 'no price'))
+            continue
+        if p.get('ltediv') == 'DATA_SHARING':
+            skipped.append((code, name, '데이터쉐어링 부가 회선'))
+            continue
+        if promo > 0:
+            after = end_prices.get(code)
+            if after is None:
+                skipped.append((code, name, '할인 종료 후 요금 확인 실패(상세)'))
+                continue
+            kind, months = 'term', promo
+        elif life > 0:
+            kind, months, after = 'life', None, price
+        elif price == amt:
+            kind, months, after = 'regular', None, amt
+        else:
+            skipped.append((code, name, '할인 근거 없음'))
+            continue
+        if price > amt or after < price:
+            skipped.append((code, name, '가격 관계 이상'))
+            continue
+        base, daily, qos = _split_data_text(p.get('seedata'))
+        data_text, data_mb, qos_text, qos_mbps = _mk_data(base, daily, qos)
+        voice_text, voice_unlim = _voice_sms(p.get('voiceamountv'))
+        sms_text, sms_unlim = _voice_sms(p.get('letteramountv'))
+        out.append(dict(
+            id='shake-' + code,
+            operator='shake',
+            operatorName='쉐이크모바일',
+            network='KT',
+            tech=(p.get('netdiv') or '').strip() or None,
+            name=name,
+            price=price,
+            afterPrice=after,
+            listPrice=amt,
+            promoMonths=months,
+            kind=kind,
+            dataText=data_text,
+            dataMB=data_mb,
+            qosText=qos_text,
+            qosMbps=qos_mbps,
+            voiceText=voice_text,
+            voiceUnlimited=voice_unlim,
+            smsText=sms_text,
+            smsUnlimited=sms_unlim,
+            payType='후불',
+            url='https://shakemobile.co.kr/M2Mobile/feeDetail/%s' % code,
+            eligibility=eligibility_of(name),
+        ))
+    return out, skipped
+
+# ---------------------------------------------------------------- 아이즈모바일
+
+EYES_NET = {'skt': 'SKT', 'kt': 'KT', 'lgu': 'LGU+', 'lg': 'LGU+'}
+EYES_CARD = re.compile(r'<a href="/payplan/plan_info/(\d+)/C01" class="plan_card full">(.*?)</a>', re.S)
+
+
+def _eyes_text(html_block):
+    t = re.sub(r'<script.*?</script>', ' ', html_block or '', flags=re.S)
+    t = re.sub(r'<[^>]+>', ' ', t)
+    import html as _html
+    return re.sub(r'\s+', ' ', _html.unescape(t)).strip()
+
+
+def _eyes_parts(block, name=''):
+    tit_m = re.search(r'<p class="h2 plan_tit">(.*?)</p>', block, re.S)
+    base_mb = daily_mb = 0
+    qos = None
+    if tit_m:
+        for sp in re.findall(r'<span[^>]*>(.*?)</span>', tit_m.group(1), re.S):
+            txt = _eyes_text(sp)
+            if not txt:
+                continue
+            if re.search(r'bps', txt, re.I):
+                q = _split_data_text(txt)[2]
+                if q:
+                    qos = q
+                continue
+            b, d, _q = _split_data_text(txt)
+            base_mb += b
+            daily_mb += d
+    if not daily_mb and name:
+        daily_mb = _split_data_text(name)[1]  # 카드 제목에만 있는 '일 2GB' 보완
+    return base_mb, daily_mb, qos
+
+
+def _eyes_voice(block, img):
+    m = re.search(img + r'"[^>]*/>\s*([^<]*)', block)
+    if not m:
+        return '없음', False
+    return _voice_sms(_eyes_text(m.group(1)))
+
+
+def parse_eyes(pages):
+    """pages: 목록 HTML 목록(페이지별). 카드의 표시값만 쓴다."""
+    import html as _html
+    import json as _json
+    out, skipped = [], []
+    seen = set()
+    for page in pages:
+        for seq, block in EYES_CARD.findall(page):
+            if seq in seen:
+                continue
+            seen.add(seq)
+            name_m = re.search(r'<p class="body_medium sb">([^<]*)</p>', block)
+            name = _html.unescape(name_m.group(1)).strip() if name_m else ''
+            net_m = re.search(r'<span class="badge (skt|kt|lgu|lg)">([^<]*)</span>', block)
+            per_m = re.search(r'<span class="badge period">([^<]*)</span>', block)
+            org_m = re.search(r'org_p">([\d,]+)원<', block)
+            cur_m = re.search(r'current_p b">월\s*([\d,]+)원<', block)
+            disc_m = re.search(r"data-discount='([^']*)'", block)
+            if not (name and cur_m):
+                skipped.append(('eyes-' + seq, name, '카드 값 부족'))
+                continue
+            if not per_m or not org_m:
+                # 할인 표기가 없는 카드 = 정가 판매
+                if per_m:
+                    skipped.append(('eyes-' + seq, name, '정가 없이 할인 표기만 있음'))
+                    continue
+                p0 = _int(cur_m.group(1))
+                base_mb0, daily_mb0, qos0 = _eyes_parts(block, name)
+                data_text0, data_mb0, qos_text0, qos_mbps0 = _mk_data(base_mb0, daily_mb0, qos0)
+                v0, vu0 = _eyes_voice(block, r'phone3\.png')
+                s0, su0 = _eyes_voice(block, r'message\.png')
+                net0 = re.search(r'<span class="badge (skt|kt|lgu|lg)">([^<]*)</span>', block)
+                out.append(dict(
+                    id='eyes-' + seq, operator='eyes', operatorName='아이즈모바일',
+                    network=EYES_NET.get(net0.group(1)) if net0 else None,
+                    tech=_tech_of(name), name=name, price=p0, afterPrice=p0, listPrice=p0,
+                    promoMonths=None, kind='regular', dataText=data_text0, dataMB=data_mb0,
+                    qosText=qos_text0, qosMbps=qos_mbps0, voiceText=v0, voiceUnlimited=vu0,
+                    smsText=s0, smsUnlimited=su0, payType='후불',
+                    url='https://www.eyes.co.kr/payplan/plan_info/%s/C01' % seq,
+                    eligibility=eligibility_of(name)))
+                continue
+            period_label = per_m.group(1).strip()
+            try:
+                discount = _json.loads(_html.unescape(disc_m.group(1))) if disc_m else None
+            except Exception:
+                discount = None
+            price = _int(cur_m.group(1))
+            basic = _int(org_m.group(1)) if org_m else None
+            if price is None or basic is None or not discount:
+                skipped.append(('eyes-' + seq, name, '정가·할인정보 없음'))
+                continue
+            if period_label == '평생할인':
+                kind, months, after = 'life', None, price
+            else:
+                m = re.match(r'(?:첫\s*)?(\d+)\s*개월', period_label)
+                if not m:
+                    skipped.append(('eyes-' + seq, name, '할인기간 표기 확인 불가(%s)' % period_label))
+                    continue
+                kind, months = 'term', int(m.group(1))
+                after = None
+                for d in discount:
+                    if '평생' in (d.get('label') or ''):
+                        after = _int(d.get('price'))
+                if after is None:
+                    skipped.append(('eyes-' + seq, name, '할인 종료 후 요금 없음'))
+                    continue
+            if price > basic or after < price:
+                skipped.append(('eyes-' + seq, name, '가격 관계 이상'))
+                continue
+            # 데이터 / QoS
+            base_mb, daily_mb, qos = _eyes_parts(block, name)
+            data_text, data_mb, qos_text, qos_mbps = _mk_data(base_mb, daily_mb, qos)
+            # 통화 / 문자
+            voice_text, voice_unlim = '없음', False
+            vm = re.search(r'phone3\.png"[^>]*/>\s*([^<]*)', block)
+            if vm:
+                v = _eyes_text(vm.group(1))
+                voice_text, voice_unlim = _voice_sms(v)
+            sms_text, sms_unlim = '없음', False
+            sm_m = re.search(r'message\.png"[^>]*/>\s*([^<]*)', block)
+            if sm_m:
+                s2 = _eyes_text(sm_m.group(1))
+                sms_text, sms_unlim = _voice_sms(s2)
+            out.append(dict(
+                id='eyes-' + seq,
+                operator='eyes',
+                operatorName='아이즈모바일',
+                network=EYES_NET.get(net_m.group(1)) if net_m else None,
+                tech=_tech_of(name),
+                name=name,
+                price=price,
+                afterPrice=after,
+                listPrice=basic,
+                promoMonths=months,
+                kind=kind,
+                dataText=data_text,
+                dataMB=data_mb,
+                qosText=qos_text,
+                qosMbps=qos_mbps,
+                voiceText=voice_text,
+                voiceUnlimited=voice_unlim,
+                smsText=sms_text,
+                smsUnlimited=sms_unlim,
+                payType='후불',
+                url='https://www.eyes.co.kr/payplan/plan_info/%s/C01' % seq,
+                eligibility=eligibility_of(name),
+            ))
+    return out, skipped
+
+
+# ---------------------------------------------------------------- A모바일
+
+AMO_GROUP = {}
+
+
+def parse_amobile(groups):
+    """groups: [(그룹명, [행 HTML...]), ...] — 표의 열: 이름|음성|문자|데이터|기본료|평생할인|추가할인|월납부|할인개월|종료후"""
+    out, skipped = [], []
+    for gname, rows in groups:
+        for idx, row in enumerate(rows):
+            tds = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
+            if len(tds) < 10:
+                continue
+            cell = [_eyes_text(x) for x in tds]
+            name = cell[0]
+            link = re.search(r"href='(/plan/(\d+))'", row)
+            code = link.group(2) if link else ''
+            basic = _int(re.match(r'([\d,]+)', cell[4]).group(1)) if re.match(r'([\d,]+)', cell[4]) else None
+            price = _int(re.match(r'([\d,]+)', cell[7]).group(1)) if re.match(r'([\d,]+)', cell[7]) else None
+            after = _int(re.match(r'([\d,]+)', cell[9]).group(1)) if re.match(r'([\d,]+)', cell[9]) else None
+            months_m = re.match(r'(\d+)', cell[8])
+            if not code or basic is None or price is None:
+                skipped.append(('amo-' + (code or name), name, '가격 없음'))
+                continue
+            if gname.startswith('태블릿'):
+                skipped.append(('amo-' + code, name, '데이터 전용(태블릿) 요금제'))
+                continue
+            if months_m:
+                kind, months = 'term', int(months_m.group(1))
+                if after is None:
+                    skipped.append(('amo-' + code, name, '할인 종료 후 요금 없음'))
+                    continue
+            else:
+                kind, months = ('life', None) if (basic > price) else ('regular', None)
+                after = price
+            if price > basic or after < price:
+                skipped.append(('amo-' + code, name, '가격 관계 이상'))
+                continue
+            data_txt = cell[3]
+            base, daily, qos = _split_data_text(data_txt)
+            data_text, data_mb, qos_text, qos_mbps = _mk_data(base, daily, qos)
+            voice_text, voice_unlim = _voice_sms(cell[1])
+            sms_text, sms_unlim = _voice_sms(cell[2])
+            elig = eligibility_of(name)
+            if gname.startswith('시니어'):
+                elig = 'senior'
+            elif gname.startswith('태블릿'):
+                elig = 'all'
+            out.append(dict(
+                id='amo-' + code,
+                operator='amo',
+                operatorName='A모바일',
+                network='LGU+',
+                tech='5G' if gname.startswith('5G') else _tech_of(name),
+                name=name,
+                price=price,
+                afterPrice=after,
+                listPrice=basic,
+                promoMonths=months,
+                kind=kind,
+                dataText=data_text,
+                dataMB=data_mb,
+                qosText=qos_text,
+                qosMbps=qos_mbps,
+                voiceText=voice_text,
+                voiceUnlimited=voice_unlim,
+                smsText=sms_text,
+                smsUnlimited=sms_unlim,
+                payType='후불',
+                url='https://amobile.co.kr/plan/%s' % code,
+                eligibility=elig,
+            ))
+    return out, skipped
+
+
+# ---------------------------------------------------------------- KT스카이라이프 모바일
+
+SKY_GOODS = re.compile(r'/product/mobile/goods/(pl[0-9a-z]+)')
+
+
+def parse_skylife(pages):
+    """pages: {code: 상세 HTML} — 정가/할인가/데이터/통화/문자/약정 안내"""
+    out, skipped = [], []
+    for code, html_text in pages.items():
+        x = _eyes_text(html_text)
+        m = re.search(r'월\s*([\d,]+)\s*원\s*(?:자세히)?\s*월\s*([\d,]+)\s*원', x)
+        title = re.search(r'<title>(.*?)\s*\|', html_text, re.S)
+        name = _eyes_text(title.group(1)) if title else ''
+        if not m or not name:
+            skipped.append(('sky-' + code, name, '가격 블록 확인 실패'))
+            continue
+        basic, price = _int(m.group(1)), _int(m.group(2))
+        if price > basic:
+            skipped.append(('sky-' + code, name, '가격 관계 이상'))
+            continue
+        if '약정 없는 평생 요금' not in x:
+            skipped.append(('sky-' + code, name, '할인 종료 시점 표기 없음'))
+            continue
+        kind, months, after = 'life', None, price
+        dm = re.search(r'데이터\s*([\d.]+)\s*(GB|MB)', x)
+        base = int(round(float(dm.group(1)) * (1024 if dm.group(2) == 'GB' else 1))) if dm else 0
+        qm = re.search(r'최대\s*([\d.]+)\s*Mbps', x)
+        qos = float(qm.group(1)) if qm else None
+        data_text, data_mb, qos_text, qos_mbps = _mk_data(base, 0, qos)
+        vm = re.search(r'통화\s*집/이동전화\s*([^ ]+\s*[^ ]*)', x)
+        voice_text, voice_unlim = _voice_sms(vm.group(1) if vm else '')
+        sm = re.search(r'메시지\s*([^ ]+\s*[^ ]*)', x)
+        sms_text, sms_unlim = _voice_sms(sm.group(1) if sm else '')
+        elig = 'all'
+        if '만 65세 이상' in x:
+            elig = 'senior'
+        elif '만 19세 미만' in x:
+            elig = 'youth'
+        elif '복지' in name:
+            elig = 'welfare'
+        out.append(dict(
+            id='sky-' + code,
+            operator='sky',
+            operatorName='KT스카이라이프',
+            network='KT',
+            tech=_tech_of(name),
+            name=name,
+            price=price,
+            afterPrice=after,
+            listPrice=basic,
+            promoMonths=months,
+            kind=kind,
+            dataText=data_text,
+            dataMB=data_mb,
+            qosText=qos_text,
+            qosMbps=qos_mbps,
+            voiceText=voice_text,
+            voiceUnlimited=voice_unlim,
+            smsText=sms_text,
+            smsUnlimited=sms_unlim,
+            payType='후불',
+            url='https://www.skylife.co.kr/product/mobile/goods/%s' % code,
+            eligibility=elig,
+        ))
+    return out, skipped
+
+
+# ---------------------------------------------------------------- 찬스모바일
+
+def parse_chance(rows):
+    """rows: AjaxPhone_plan type=02 응답
+    DISCOUNT=0 → 정가 / DISCOUNT=월요금 / LIMPERIOD 있으면 기간할인(ORGCHARGE=종료 후)"""
+    out, skipped = [], []
+    for r in rows:
+        code = (r.get('GDCD') or '').strip()
+        name = (r.get('GDNM') or '').strip()
+        tt = _int(r.get('TT_AMT'))
+        disc = _int(r.get('DISCOUNT'), 0) or 0
+        org = _int(r.get('ORGCHARGE'), 0) or 0
+        lim = (r.get('LIMPERIOD') or '').strip()
+        if not code or tt is None:
+            skipped.append((code or '-', name, 'no price'))
+            continue
+        price = disc if disc else tt
+        m = re.match(r'(\d+)', lim)
+        if m and org:
+            kind, months, after = 'term', int(m.group(1)), org
+        elif disc:
+            kind, months, after = 'life', None, price
+        else:
+            kind, months, after = 'regular', None, tt
+        if price > tt or after < price:
+            skipped.append((code, name, '가격 관계 이상'))
+            continue
+        data_raw = ' '.join([(r.get('DATAAMOUNT') or ''), (r.get('ADD_DATA') or ''), (r.get('QOSAMT') or '')])
+        base, daily, qos = _split_data_text(data_raw)
+        data_text, data_mb, qos_text, qos_mbps = _mk_data(base, daily, qos)
+        voice_text, voice_unlim = _voice_sms(r.get('VOICEAMOUNT'))
+        sms_text, sms_unlim = _voice_sms(r.get('LETTERAMOUNT'))
+        if (r.get('BLOCKYN') or '') == 'Y':
+            qos, qos_mbps, qos_text = None, None, None
+            data_text, data_mb, _, _ = _mk_data(base, daily, None)
+        out.append(dict(
+            id='chance-' + code,
+            operator='chance',
+            operatorName='찬스모바일',
+            network=(r.get('MNO_CD') or '').strip() or None,
+            tech=(r.get('NETDIV') or '').strip() or None,
+            name=name,
+            price=price,
+            afterPrice=after,
+            listPrice=tt,
+            promoMonths=months,
+            kind=kind,
+            dataText=data_text,
+            dataMB=data_mb,
+            qosText=qos_text,
+            qosMbps=qos_mbps,
+            voiceText=voice_text,
+            voiceUnlimited=voice_unlim,
+            smsText=sms_text,
+            smsUnlimited=sms_unlim,
+            payType='후불',
+            url='https://chancemobile.co.kr/view/plan/phone_plan_detail.aspx?gdcd=%s&poscd=%s' % (code, r.get('AGCD') or ''),
+            eligibility=eligibility_of(name),
+        ))
+    return out, skipped

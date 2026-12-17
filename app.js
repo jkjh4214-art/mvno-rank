@@ -120,6 +120,42 @@
     return m ? (m[2] + '/' + m[3] + ' ' + m[4] + ':' + m[5]) : s;
   }
 
+  function operatorNames() {
+    var ops = meta.operators || [];
+    var names = (meta.operatorNames && meta.operatorNames.length)
+      ? meta.operatorNames
+      : ops.filter(function (o) { return (o.count || 0) > 0; }).map(function (o) { return o.name; });
+    return names;
+  }
+
+  function renderOperatorSelect() {
+    var ops = meta.operators || [];
+    var sel = $('fOperator');
+    if (!sel) return;
+    var cur = state.operator;
+    var html = '<option value="all">전체</option>';
+    ops.forEach(function (o) {
+      if (!(o.count > 0)) return;
+      html += '<option value="' + esc(o.key) + '">' + esc(o.name) + '</option>';
+    });
+    sel.innerHTML = html;
+    sel.value = cur && sel.querySelector('option[value="' + cur + '"]') ? cur : 'all';
+    state.operator = sel.value;
+  }
+
+  function renderScope() {
+    var names = operatorNames();
+    var n = meta.operatorCount || names.length;
+    var list = names.join('·');
+    if ($('opCount')) $('opCount').textContent = n;
+    if ($('srcOpCount')) $('srcOpCount').textContent = n;
+    if ($('srcOpList')) $('srcOpList').textContent = list;
+    if ($('faqScope')) {
+      $('faqScope').textContent = '국내 모든 알뜰폰을 비교하는 사이트가 아니라, 공식 직영몰에서 실제 요금·할인 종료 시점·가입 링크가 100% 확인되는 '
+        + n + '개 통신사(' + list + ')의 제휴·결합 조건 없는 순수 요금제만 담았습니다. 할인 표기가 없어 확인할 수 없는 곳, 채널 전용·가입 대상 제한 요금제는 넣지 않았습니다.';
+    }
+  }
+
   function renderMeta() {
     var total = meta.totalCount || all.length;
     $('sourceBadge').textContent = '사업자 직영몰 직접 확인 · ' + (meta.generatedLabel || '') + ' 기준';
@@ -134,7 +170,7 @@
         '<td class="num">' + (o.skippedCount ? o.skippedCount + '건 제외' : '-') + '</td></tr>';
     }).join('');
     $('opsTable').innerHTML =
-      '<table><caption>사업자별 수집 결과</caption><thead><tr>' +
+      '<table><caption>사업자별 수집 결과 — 포함 통신사 ' + (meta.operatorCount || 0) + '곳</caption><thead><tr>' +
       '<th>사업자</th><th>판매 중 요금제</th><th>수집 상태</th><th>마지막 확인(KST)</th><th>제외</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table>';
   }
@@ -178,7 +214,7 @@
     $('moreBtn').addEventListener('click', function () { state.limit += PAGE; render(); });
   }
 
-  fetch('plans.json?v=20261217v7')
+  fetch('plans.json?v=20261217v8')
     .then(function (r) { return r.json(); })
     .then(function (data) {
       meta = data.meta || {};
@@ -191,6 +227,8 @@
         return o ? o.fetchedAt : meta.generatedAt;
       }
       renderMeta();
+      renderOperatorSelect();
+      renderScope();
       render();
       bind();
     })

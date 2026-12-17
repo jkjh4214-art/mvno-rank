@@ -11,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KST = timezone(timedelta(hours=9))
-OPS = [('freet', '프리티'), ('mobing', '모빙'), ('hello', 'LG헬로모바일'), ('sk7', 'SK세븐모바일')]
+OPS = [('freet', '프리티'), ('mobing', '모빙'), ('hello', 'LG헬로모바일'), ('sk7', 'SK세븐모바일'),
+       ('bizinm', '비즈인모바일'), ('shake', '쉐이크모바일'), ('eyes', '아이즈모바일'),
+       ('amo', 'A모바일'), ('sky', 'KT스카이라이프'), ('chance', '찬스모바일')]
 NET_ORDER = {'SKT': 0, 'KT': 1, 'LGU+': 2}
 
 
@@ -70,12 +72,16 @@ def main():
             'timezone': 'Asia/Seoul',
             'totalCount': len(plans),
             'source': '사업자 공식 직영몰 직접 수집 (KTOA 스마트초이스 미사용)',
+            'operatorCount': len([m for m in ops_meta if m['count'] > 0]),
+            'operatorNames': [m['name'] for m in ops_meta if m['count'] > 0],
             'operators': ops_meta,
             'skippedTotal': len(skipped),
             'priceRule': '제휴카드·결합할인 미포함 · 사업자가 표시한 월 요금 그대로',
             'notes': [
                 '월 요금은 사업자 직영몰이 표시한 값이며, 유심비·배송비는 포함하지 않습니다.',
-                '자동이체·제휴 조건을 충족해야 나오는 가격의 요금제는 목록에서 제외했습니다.',
+                '자동이체·제휴카드·결합 조건을 충족해야 나오는 가격의 요금제는 목록에서 제외했습니다.',
+                '채널(모요·폰비 등) 전용으로 사업자 직영몰에서 가입할 수 없는 요금제, 가입 대상이 제한된 특판 요금제도 제외했습니다.',
+                '국내 모든 알뜰폰 사업자를 비교하는 사이트가 아닙니다. 공식 직영몰에서 요금·할인 종료 시점·가입 링크가 확인되는 사업자만 담았습니다.',
                 '판매 목록에 없는(단종) 요금제는 수집 대상에 없습니다.',
             ],
         },

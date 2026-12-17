@@ -7,7 +7,7 @@
 - 이전 버전(v1)은 KTOA 스마트초이스 공개 데이터를 썼고, 사업자 실제 판매가와 최대 260배 차이가 났습니다.
   v2는 KTOA를 **전면 폐기**하고 사업자 직영몰만 씁니다.
 
-## 수집 대상 (2026-12-17 기준 659건)
+## 수집 대상 (2026-12-17 11:30 기준 1,137건 · 10개 사업자)
 
 | 사업자 | 수집 경로 | 건수 |
 |---|---|---|
@@ -15,11 +15,21 @@
 | 모빙 | `www.mobing.co.kr/api/product/getPlanList` (정가·현재가·평생할인액·기간할인 개월) | 206 |
 | LG헬로모바일 | `direct.lghellovision.net/fund/ajaxRateList.do` (정가·직영몰가·`평생요금`/`N개월 후 X원`) | 150 |
 | SK세븐모바일 | `www.sk7mobile.com/prod/data/callingPlanList.do` + 요금제 상세(기본료·프로모션 할인 후 기본료·`해지 전까지 평생 적용`) | 116 |
+| 비즈인모바일 | `bizinm.co.kr/common/component/plan/AjaxPhone_plan.aspx`(type 06) — `TT_AMT`(정가)·`AMT_MONTHLY`·`PERIOD`(`평생`/`N개월 차부터`)·`AMT_DISCOUNT`(할인 종료 후) | 31 |
+| 쉐이크모바일 | `shakemobile.co.kr/M2Mobile/getTG01ByLtediv` + 기간할인 요금제 상세의 `N개월차부터 X원` | 71 |
+| 아이즈모바일 | `www.eyes.co.kr/payplan/all_plan/?&page=N` 목록 카드(정가·현재가·`평생할인`/`N개월 할인`·`data-discount` JSON) | 256 |
+| A모바일 | `amobile.co.kr/plan` 표 — 기본료·평생할인·추가할인·월납부요금·할인개월·할인 종료 후 요금 | 37 |
+| KT스카이라이프 | `www.skylife.co.kr/product/mobile/all` → 상품 상세(정가·할인가·`약정 없는 평생 요금`) | 19 |
+| 찬스모바일 | `chancemobile.co.kr/common/component/plan/AjaxPhone_plan.aspx`(type 02) — `TT_AMT`·`DISCOUNT`(월 요금)·`LIMPERIOD`·`ORGCHARGE`(종료 후) | 64 |
 
-- **넣지 않은 곳**: 할인기간을 사업자 화면에서 확정할 수 없는 곳(KT엠모바일·U+유모바일은 상세 화면에 할인 종료 시점 표기가 없음)은
-  “무리하게 추정하지 않는다” 원칙에 따라 비웠습니다. 할인기간 표기가 확인되면 추가합니다.
-- **제외 기준**: 자동이체·제휴 조건을 충족해야 나오는 가격(예: 프리티 하나은행·NH올원뱅크 요금제), 해외 본인인증 전용,
-  사업자가 할인기간을 표기하지 않은 요금제.
+- **넣지 않은 곳(이유)**
+  - **KG모바일**: 수집 서버에서 `www.kgmobile.co.kr` 이 계속 502(AWS 로드밸런서)로 막혀 자동 수집이 불가능했습니다. 브라우저로는 열려 값은 확인되지만, 매번 같은 경로로 갱신할 수 없어 넣지 않았습니다.
+  - **시월모바일**: 수집 서버에서 `www.siwolmobile.com` 접속이 시간 초과(해외 IP 차단으로 보임)입니다.
+  - **KB리브모바일**: 사이트는 열리지만 요금제 목록이 스크립트로만 그려져 값·할인기간을 확정할 경로를 찾지 못했습니다.
+  - **KT엠모바일·U+유모바일**: 요금제 상세에 할인 종료 시점 표기가 없어 기간할인/평생을 확정할 수 없습니다.
+  - **이지모바일·모나·토스모바일·이야기모바일**: 공식 직영몰 도메인을 확인하지 못했습니다(2026-12-17 기준).
+- **제외 기준**: 자동이체·제휴카드·결합 조건을 충족해야 나오는 가격, 채널(모요·폰비·마이알뜰폰 등) 전용이라 직영몰에서 가입할 수 없는 요금제, 특판(경찰·라이더 등) 가입 대상 제한, 데이터 전용(태블릿) 요금제, 사업자가 할인기간을 표기하지 않은 요금제.
+- 10곳 모두 **국내 전체 알뜰폰 사업자를 다루지는 않습니다.** 화면 상단에 포함된 사업자 수와 목록을 표시합니다.
 
 ## 값의 원칙
 
@@ -31,7 +41,7 @@
 
 | 분류 | 판정 |
 |---|---|
-| 평생요금제 | 사업자가 할인 종료 시점을 정하지 않음 (프리티 `foreverDiscAmt`, 헬로모바일 `평생요금`, SK세븐 `해지 전까지 평생 적용`) |
+| 평생요금제 | 사업자가 할인 종료 시점을 정하지 않음 (프리티 `foreverDiscAmt`, 헬로모바일 `평생요금`, SK세븐 `해지 전까지 평생 적용`, 비즈인 `PERIOD=평생`, 아이즈 `평생할인`, 스카이라이프 `약정 없는 평생 요금`, 찬스 `LIMPERIOD` 없음, A모바일 `할인개월 -`, 쉐이크 `promo_MM=0`) |
 | 기간할인 | `N개월 후 X원` 표기가 있어 요금이 오르는 요금제 |
 | 정가 | 할인 없음 |
 
@@ -41,7 +51,7 @@
 
 ```
 index.html  app.js  engine.js  styles.css  plans.json
-scripts/fetch_direct.py   # 사업자 4곳 직접 수집 (fail-closed)
+scripts/fetch_direct.py   # 사업자 10곳 직접 수집 (fail-closed)
 scripts/parsers.py        # 원본 → 표준 레코드
 scripts/build_data.py     # 표준 레코드 → plans.json (월평균 6/12/24)
 tools/cross-check.py      # 원본 대조 + 독립 월평균 재계산 (전수)
@@ -53,7 +63,7 @@ data/raw/                 # 사업자 원본 응답 보관
 ## 갱신
 
 ```bash
-python3 scripts/fetch_direct.py      # 4곳 수집 (약 5분)
+python3 scripts/fetch_direct.py      # 10곳 수집 (약 10분)
 python3 scripts/build_data.py        # plans.json 생성
 python3 tools/cross-check.py         # 전수 대조
 python3 tools/run-tests-quickjs.py   # 엔진 테스트

@@ -227,6 +227,41 @@
     for (var ui = 0; ui < under.rows.length; ui++) if (under.rows[ui].avg > 10000) priceBad++;
     eq(priceBad, 0, '가격대 1만원 이하 24개월 월평균 1만원 초과 0건');
     ok(under.total > 50, '가격대 1만원 이하 결과 50건 이상', under.total);
+    /* ---------- 6. 확장 사업자 표본(사업자 화면 값과 대조한 값) ---------- */
+    var byId = {};
+    plans.forEach(function (p) { byId[p.id] = p; });
+    function spot(id, price, after, kind, months, label) {
+      var p = byId[id];
+      ok(!!p, label + ' 존재', id);
+      if (!p) return;
+      eq(p.price, price, label + ' 월 요금');
+      eq(p.afterPrice, after, label + ' 할인 뒤 요금');
+      eq(p.kind, kind, label + ' 분류');
+      eq(p.promoMonths, months, label + ' 할인개월');
+    }
+    spot('bizinm-100011', 25000, 25000, 'life', null, '비즈인 [평생]100GB+5Mbps');
+    spot('bizinm-100012', 9000, 44000, 'term', 8, '비즈인 [특가]100GB+5Mbps');
+    spot('eyes-10693', 26000, 26000, 'life', null, '아이즈 [L]5G 아이즈팩 150GB+');
+    spot('chance-LPZ1004190', 10500, 45760, 'term', 7, '찬스 100GB+5Mbps');
+    spot('amo-81478', 8900, 46200, 'term', 7, 'A모바일 올라잇 100GB+ 밀리의서재');
+    spot('sky-pl244n949', 39400, 39400, 'life', null, '스카이라이프 모두 충분 100GB+(CU)');
+    spot('shake-PL2584118_7', 25900, 25900, 'life', null, '쉐이크 100GB+_모아진 무제한');
+    spot('shake-PL23AO887_55', 7700, 45100, 'term', 7, '쉐이크딜 100GB+ 7개월');
+
+    var opCount = {};
+    plans.forEach(function (p) { opCount[p.operatorName] = (opCount[p.operatorName] || 0) + 1; });
+    ok(Object.keys(opCount).length >= 10, '사업자 10곳 이상 수집', Object.keys(opCount).length);
+    ['비즈인모바일', '쉐이크모바일', '아이즈모바일', 'A모바일', 'KT스카이라이프', '찬스모바일'].forEach(function (nm) {
+      ok((opCount[nm] || 0) > 0, nm + ' 데이터 존재', opCount[nm]);
+    });
+
+    /* 평생요금제 + 100GB 이상 1위는 비즈인 25,000원 */
+    var lifeBig = E.search(plans, { tab: 'life', preset: '100gb', months: 24, includeRestricted: true, payType: 'all', sort: 'avg' });
+    ok(lifeBig.total > 10, '평생+100GB 이상 10건 이상', lifeBig.total);
+    if (lifeBig.rows.length) {
+      eq(lifeBig.rows[0].plan.price, 25000, '평생+100GB 1위 25,000원');
+      eq(lifeBig.rows[0].plan.operatorName, '비즈인모바일', '평생+100GB 1위 사업자');
+    }
   } else {
     msgs.push('NOTE 실제 데이터(MVNO_DATA) 없이 엔진 테스트만 실행');
   }

@@ -171,6 +171,8 @@ img { max-width: 100%; }
 .glossary dt { font-weight: 700; font-size: 13.5px; }
 .glossary dd { margin: 0 0 6px; font-size: 13px; color: var(--ink-2); }
 .src-note { font-size: 13px; color: var(--ink-2); }
+.scope-note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
+.scope-note a { color: var(--brand-2); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 
 .ops-table { margin-top: 12px; overflow-x: auto; }
 .ops-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }

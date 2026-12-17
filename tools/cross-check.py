@@ -37,6 +37,31 @@ def main():
     mobing = {p['planID']: p for p in load(os.path.join(DATA, 'raw', 'mobing_list.json'), []) or []}
     hello = {p['paymentcode']: p for p in load(os.path.join(DATA, 'raw', 'hello_list.json'), []) or []}
     sk7 = load(os.path.join(DATA, 'raw', 'sk7_details.json'), {}) or {}
+    bizinm = {r['GDCD']: r for r in load(os.path.join(DATA, 'raw', 'bizinm_list.json'), []) or []}
+    shake = {(r.get('gdcd') or ''): r for r in load(os.path.join(DATA, 'raw', 'shake_list.json'), []) or []}
+    shake_end = load(os.path.join(DATA, 'raw', 'shake_end_prices.json'), {}) or {}
+    chance = {r['GDCD']: r for r in load(os.path.join(DATA, 'raw', 'chance_list.json'), []) or []}
+    eyes_cards = {}
+    eyes_total = 0
+    for i in range(1, 40):
+        f = os.path.join(DATA, 'raw', 'eyes_page_%02d.html' % i)
+        if not os.path.exists(f):
+            break
+        html_text = open(f, encoding='utf-8').read()
+        for seq, block in re.findall(r'<a href="/payplan/plan_info/(\d+)/C01" class="plan_card full">(.*?)</a>', html_text, re.S):
+            eyes_cards[seq] = block
+        eyes_total += len(re.findall(r'<a href="/payplan/plan_info/(\d+)/C01" class="plan_card full">', html_text))
+    amo_rows = {}
+    amo_path = os.path.join(DATA, 'raw', 'amo_plan.html')
+    if os.path.exists(amo_path):
+        amo_html = open(amo_path, encoding='utf-8').read()
+        for chunk in re.split(r'<h3 id="ctl00_ContentPlaceHolder1_ListView2_ctrl\d+_groupName">', amo_html)[1:]:
+            for row in re.findall(r'<tr>(.*?)</tr>', chunk, re.S):
+                if 'plan_list_tit' not in row:
+                    continue
+                mm = re.search(r"href='/plan/(\d+)'", row)
+                if mm:
+                    amo_rows[mm.group(1)] = row
 
     errors = []
     seen = set()
@@ -134,8 +159,149 @@ def main():
                 errors.append('sk7 정가 %s' % key)
             if int(m2.group(1).replace(',', '')) != p['price']:
                 errors.append('sk7 가격 %s' % key)
+        elif op == 'bizinm':
+            r = bizinm.get(key)
+            if not r:
+                errors.append('원본 없음 bizinm %s' % key)
+                continue
+            source_checked += 1
+            if int(r['AMT_MONTHLY'].replace(',', '')) != p['price']:
+                errors.append('bizinm 가격 %s' % key)
+            if int(r['TT_AMT'].replace(',', '')) != p['listPrice']:
+                errors.append('bizinm 정가 %s' % key)
+            if int(r['AMT_DISCOUNT'].replace(',', '')) != p['afterPrice']:
+                errors.append('bizinm 할인후 %s' % key)
+            per = (r.get('PERIOD') or '').strip()
+            if per == '평생':
+                if p['kind'] != 'life':
+                    errors.append('bizinm 분류 %s' % key)
+            else:
+                m = re.match(r'(\d+)', per)
+                if not m or int(m.group(1)) != p['promoMonths'] or p['kind'] != 'term':
+                    errors.append('bizinm 할인개월 %s' % key)
+        elif op == 'shake':
+            r = shake.get(key)
+            if not r:
+                errors.append('원본 없음 shake %s' % key)
+                continue
+            source_checked += 1
+            if int(r['tt_AMT']) != p['price']:
+                errors.append('shake 가격 %s' % key)
+            if int(r['amt']) != p['listPrice']:
+                errors.append('shake 정가 %s' % key)
+            promo = int(r.get('promo_MM') or 0)
+            if promo > 0:
+                if p['kind'] != 'term' or p['promoMonths'] != promo:
+                    errors.append('shake 기간할인 분류 %s' % key)
+                if shake_end.get(key) != p['afterPrice']:
+                    errors.append('shake 할인후 %s (%s != %s)' % (key, shake_end.get(key), p['afterPrice']))
+            elif p['afterPrice'] != p['price'] or p['kind'] not in ('life', 'regular'):
+                errors.append('shake 평생 분류 %s' % key)
+        elif op == 'eyes':
+            block = eyes_cards.get(key)
+            if not block:
+                errors.append('원본 없음 eyes %s' % key)
+                continue
+            source_checked += 1
+            cur = re.search(r'current_p b">월\s*([\d,]+)원<', block)
+            per_m = re.search(r'<span class="badge period">([^<]*)</span>', block)
+            org_m = re.search(r'org_p">([\d,]+)원<', block)
+            if not cur or int(cur.group(1).replace(',', '')) != p['price']:
+                errors.append('eyes 가격 %s' % key)
+            if p['kind'] == 'regular':
+                if per_m or org_m:
+                    errors.append('eyes 정가 분류 %s' % key)
+            else:
+                if not org_m or int(org_m.group(1).replace(',', '')) != p['listPrice']:
+                    errors.append('eyes 정가 %s' % key)
+                label = per_m.group(1).strip() if per_m else ''
+                if label == '평생할인':
+                    if p['kind'] != 'life' or p['afterPrice'] != p['price']:
+                        errors.append('eyes 평생 분류 %s' % key)
+                else:
+                    m = re.match(r'(?:첫\s*)?(\d+)\s*개월', label)
+                    if not m or int(m.group(1)) != p['promoMonths'] or p['kind'] != 'term':
+                        errors.append('eyes 할인개월 %s' % key)
+        elif op == 'amo':
+            row = amo_rows.get(key)
+            if not row:
+                errors.append('원본 없음 amo %s' % key)
+                continue
+            source_checked += 1
+            tds = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
+            txt = [re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', x)).strip() for x in tds]
+            def _num(i):
+                m = re.match(r'([\d,]+)', txt[i]) if i < len(txt) else None
+                return int(m.group(1).replace(',', '')) if m else None
+            if _num(4) != p['listPrice']:
+                errors.append('amo 정가 %s' % key)
+            if _num(7) != p['price']:
+                errors.append('amo 가격 %s' % key)
+            if _num(9) != p['afterPrice']:
+                errors.append('amo 할인후 %s' % key)
+            mm = re.match(r'(\d+)', txt[8]) if len(txt) > 8 else None
+            if mm and int(mm.group(1)) != p['promoMonths']:
+                errors.append('amo 할인개월 %s' % key)
+        elif op == 'sky':
+            f = os.path.join(DATA, 'raw', 'sky_%s.html' % key)
+            if not os.path.exists(f):
+                errors.append('원본 없음 sky %s' % key)
+                continue
+            source_checked += 1
+            raw = open(f, encoding='utf-8').read()
+            plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', raw))
+            m = re.search(r'월\s*([\d,]+)\s*원\s*(?:자세히)?\s*월\s*([\d,]+)\s*원', plain)
+            if not m:
+                errors.append('sky 가격 파싱 %s' % key)
+                continue
+            if int(m.group(1).replace(',', '')) != p['listPrice']:
+                errors.append('sky 정가 %s' % key)
+            if int(m.group(2).replace(',', '')) != p['price']:
+                errors.append('sky 가격 %s' % key)
+            if '약정 없는 평생 요금' not in plain:
+                errors.append('sky 평생 문구 없음 %s' % key)
+        elif op == 'chance':
+            r = chance.get(key)
+            if not r:
+                errors.append('원본 없음 chance %s' % key)
+                continue
+            source_checked += 1
+            tt = int(r['TT_AMT'].replace(',', ''))
+            disc = int(str(r.get('DISCOUNT') or '0').replace(',', ''))
+            org = int(str(r.get('ORGCHARGE') or '0').replace(',', ''))
+            lim = (r.get('LIMPERIOD') or '').strip()
+            if tt != p['listPrice']:
+                errors.append('chance 정가 %s' % key)
+            if (disc if disc else tt) != p['price']:
+                errors.append('chance 가격 %s' % key)
+            mm = re.match(r'(\d+)', lim)
+            if mm:
+                if org != p['afterPrice'] or p['kind'] != 'term' or int(mm.group(1)) != p['promoMonths']:
+                    errors.append('chance 기간할인 %s' % key)
+            elif p['afterPrice'] != p['price']:
+                errors.append('chance 평생/정가 %s' % key)
         else:
             errors.append('알 수 없는 사업자 %s' % op)
+
+    # 원본 건수 대조(수집한 원본 수 = 포함 + 제외)
+    meta_raw = (load(os.path.join(ROOT, 'plans.json'), {}) or {}).get('meta') or {}
+    for o in meta_raw.get('operators', []):
+        k = o['key']
+        if k == 'eyes':
+            if eyes_total and eyes_total != o['count'] + o['skippedCount']:
+                errors.append('eyes 원본 건수 불일치 %s != %s' % (eyes_total, o['count'] + o['skippedCount']))
+        elif k == 'bizinm' and bizinm:
+            if len(bizinm) != o['count'] + o['skippedCount']:
+                errors.append('bizinm 원본 건수 불일치')
+        elif k == 'chance' and chance:
+            if len(chance) != o['count'] + o['skippedCount']:
+                errors.append('chance 원본 건수 불일치')
+        elif k == 'amo' and amo_rows:
+            if len(amo_rows) != o['count'] + o['skippedCount']:
+                errors.append('amo 원본 건수 불일치 %d != %d' % (len(amo_rows), o['count'] + o['skippedCount']))
+        elif k == 'shake' and shake:
+            if len(shake) != o['count'] + o['skippedCount']:
+                errors.append('shake 원본 건수 불일치 %d != %d' % (len(shake), o['count'] + o['skippedCount']))
 
     # 건수 대조
     meta = (load(os.path.join(ROOT, 'plans.json'), {}) or {}).get('meta') or {}

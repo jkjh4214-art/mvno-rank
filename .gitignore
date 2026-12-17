@@ -4,3 +4,7 @@ data/raw/sk7_details.json
 data/fetch_summary.json
 __pycache__/
 *.pyc
+data/raw/eyes_page_*.html
+data/raw/sky_pl*.html
+data/raw/amo_plan.html
+data/raw/eyes_pages_meta.json

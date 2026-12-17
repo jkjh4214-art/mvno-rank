@@ -6,6 +6,12 @@
   2) 모빙        www.mobing.co.kr/api/product/getPlanList
   3) LG헬로모바일 direct.lghellovision.net/fund/ajaxRateList.do
   4) SK세븐모바일 www.sk7mobile.com/prod/data/callingPlanList.do + 요금제 상세
+  5) 비즈인모바일 bizinm.co.kr/common/component/plan/AjaxPhone_plan.aspx (type 06)
+  6) 쉐이크모바일 shakemobile.co.kr/M2Mobile/getTG01NETDIV · getTG01ByLtediv + 기간할인 상세
+  7) 아이즈모바일 www.eyes.co.kr/payplan/all_plan (목록 카드, 페이지네이션)
+  8) A모바일 amobile.co.kr/plan (표: 기본료·평생할인·추가할인·월납부·할인개월·종료후)
+  9) KT스카이라이프 www.skylife.co.kr/product/mobile/all → 상품 상세
+ 10) 찬스모바일 chancemobile.co.kr/common/component/plan/AjaxPhone_plan.aspx (type 02)
 
 Fail-closed: 한 사업자의 결과가 0건이거나 직전 정상 건수의 80% 미만이면
 그 사업자의 기존 정상 데이터(data/plans_{op}.json)를 덮어쓰지 않고 유지한다.
@@ -31,7 +37,8 @@ KST = timezone(timedelta(hours=9))
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36')
 DROP_RATIO = 0.8          # 직전 대비 80% 미만이면 이상으로 본다
-WEIGHTS = {'freet': 200, 'mobing': 206, 'hello': 150, 'sk7': 123}
+WEIGHTS = {'freet': 200, 'mobing': 206, 'hello': 150, 'sk7': 123,
+           'bizinm': 40, 'shake': 50, 'eyes': 200, 'amo': 30, 'sky': 15, 'chance': 50}
 
 
 def now_kst():
@@ -223,13 +230,176 @@ def run(op, fetcher):
     return {'op': op, 'status': 'ok', 'count': count, 'skipped': len(skipped)}
 
 
+# ------------------------------------------------------------------ 비즈인모바일
+
+def _json_post(url, payload, referer):
+    raw = http(url, data=json.dumps(payload, ensure_ascii=False),
+               headers={'Content-Type': 'application/json; charset=UTF-8', 'Referer': referer})
+    return json.loads(raw)
+
+
+def fetch_bizinm():
+    url = 'https://bizinm.co.kr/common/component/plan/AjaxPhone_plan.aspx'
+    d = _json_post(url, {'header': [{'type': '06'}],
+                         'body': [{'order_type': '', 'order_align': '', 'seq': '',
+                                   'opentype': '', 'simtype': ''}]},
+                   'https://bizinm.co.kr/view/plan/phone_plan.aspx')
+    if (d.get('RESULT') or '').upper() != 'Y':
+        raise RuntimeError('bizinm RESULT=%s %s' % (d.get('RESULT'), d.get('RESULTMSG')))
+    rows = d.get('DATA') or []
+    save_json(os.path.join(RAW, 'bizinm_list.json'), rows)
+    return parsers.parse_bizinm(rows)
+
+
+# ------------------------------------------------------------------ 쉐이크모바일
+
+def fetch_shake():
+    base = 'https://shakemobile.co.kr/M2Mobile/'
+    ref = 'https://shakemobile.co.kr/M2Mobile/Set3G'
+    divs = _json_post(base + 'getTG01NETDIV', {}, ref)
+    rows = []
+    for d in divs:
+        code = d.get('ltediv')
+        if not code:
+            continue
+        part = _json_post(base + 'getTG01ByLtediv',
+                          {'sLteDiv': code, 'promoPrtnChk': [], 'sort': ''}, ref)
+        rows.extend(part or [])
+        log('  shake %s %d건' % (code, len(part or [])))
+        time.sleep(0.4)
+    save_json(os.path.join(RAW, 'shake_list.json'), rows)
+    # 기간할인 요금제는 상세 화면의 "N개월차부터 X원"으로 종료 후 요금을 확정한다
+    end_prices = {}
+    for r in rows:
+        if (_int_or_zero(r.get('promo_MM')) or 0) <= 0:
+            continue
+        gdcd = r.get('gdcd') or ''
+        code = gdcd if re.match(r'^PL[0-9A-Z_]+$', gdcd) else (r.get('ngdcd') or '')
+        if not code:
+            continue
+        try:
+            txt = http(base + 'feeDetail/' + code)
+        except Exception as e:
+            log('  shake detail fail %s %s' % (code, e))
+            continue
+        m = re.search(r'(\d+)\s*개월차부터\s*([\d,]+)\s*원', re.sub(r'<[^>]+>', ' ', txt))
+        if m:
+            end_prices[code] = int(m.group(2).replace(',', ''))
+        time.sleep(0.2)
+    save_json(os.path.join(RAW, 'shake_end_prices.json'), end_prices)
+    log('  shake 기간할인 상세 확인 %d/%d' % (len(end_prices), sum(1 for r in rows if (_int_or_zero(r.get('promo_MM')) or 0) > 0)))
+    return parsers.parse_shake(rows, end_prices)
+
+
+def _int_or_zero(v):
+    try:
+        return int(str(v).replace(',', ''))
+    except Exception:
+        return 0
+
+
+# ------------------------------------------------------------------ 아이즈모바일
+
+def fetch_eyes():
+    pages, seen_total = [], 0
+    for page in range(1, 30):
+        url = 'https://www.eyes.co.kr/payplan/all_plan/?&page=%d' % page
+        html_text = http(url)
+        cards = parsers.EYES_CARD.findall(html_text)
+        if not cards:
+            break
+        pages.append(html_text)
+        if page == 1:
+            m = re.search(r'class="tot_cnt"[^>]*>(\d+)<', html_text)
+            seen_total = int(m.group(1)) if m else 0
+        log('  eyes page %d: %d건' % (page, len(cards)))
+        if seen_total and sum(len(parsers.EYES_CARD.findall(p)) for p in pages) >= seen_total:
+            break
+        time.sleep(0.8)
+    save_json(os.path.join(RAW, 'eyes_pages_meta.json'),
+              {'pages': len(pages), 'total': seen_total,
+               'fetchedAt': now_kst().isoformat(timespec='seconds')})
+    for i, html_text in enumerate(pages, 1):
+        with open(os.path.join(RAW, 'eyes_page_%02d.html' % i), 'w', encoding='utf-8') as f:
+            f.write(html_text)
+    return parsers.parse_eyes(pages)
+
+
+# ------------------------------------------------------------------ A모바일
+
+def fetch_amobile():
+    html_text = http('https://amobile.co.kr/plan')
+    with open(os.path.join(RAW, 'amo_plan.html'), 'w', encoding='utf-8') as f:
+        f.write(html_text)
+    parts = re.split(r'<h3 id="ctl00_ContentPlaceHolder1_ListView2_ctrl(\d+)_groupName">', html_text)
+    groups = []
+    for i in range(1, len(parts), 2):
+        chunk = parts[i + 1]
+        gname = parsers._eyes_text(re.match(r'\s*([^<]*)', chunk).group(1))
+        rows = re.findall(r'<tr>(.*?)</tr>', chunk, re.S)
+        rows = [r for r in rows if 'plan_list_tit' in r]
+        if rows:
+            groups.append((gname, rows))
+        log('  amo %s %d건' % (gname, len(rows)))
+    return parsers.parse_amobile(groups)
+
+
+# ------------------------------------------------------------------ KT스카이라이프
+
+def fetch_skylife():
+    listing = http('https://www.skylife.co.kr/product/mobile/all')
+    codes = sorted(set(re.findall(r'/product/mobile/goods/(pl[0-9a-z]+)', listing)))
+    log('  sky 상품 %d개' % len(codes))
+    pages = {}
+    for i, code in enumerate(codes):
+        try:
+            pages[code] = http('https://www.skylife.co.kr/product/mobile/goods/' + code)
+        except Exception as e:
+            log('  sky detail fail %s %s' % (code, e))
+        time.sleep(0.5)
+    save_json(os.path.join(RAW, 'sky_codes.json'), codes)
+    for code, txt in pages.items():
+        with open(os.path.join(RAW, 'sky_%s.html' % code), 'w', encoding='utf-8') as f:
+            f.write(txt)
+    return parsers.parse_skylife(pages)
+
+
+# ------------------------------------------------------------------ 찬스모바일
+
+def fetch_chance():
+    import http.cookiejar
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    hdrs = {'User-Agent': UA, 'Accept-Language': 'ko-KR,ko;q=0.9'}
+    req = urllib.request.Request('https://chancemobile.co.kr/view/plan/phone_plan.aspx', headers=hdrs)
+    with opener.open(req, timeout=30) as r:
+        r.read()
+    payload = json.dumps({'header': [{'type': '02'}],
+                          'body': [{'seq': '', 'order_type': '', 'order_align': ''}]})
+    req2 = urllib.request.Request(
+        'https://chancemobile.co.kr/common/component/plan/AjaxPhone_plan.aspx',
+        data=payload.encode('utf-8'),
+        headers=dict(hdrs, **{'Content-Type': 'application/json; charset=UTF-8',
+                              'Origin': 'https://chancemobile.co.kr',
+                              'Referer': 'https://chancemobile.co.kr/view/plan/phone_plan.aspx'}))
+    with opener.open(req2, timeout=30) as r:
+        d = json.loads(r.read().decode('utf-8', 'replace'))
+    if (d.get('RESULT') or '').upper() != 'Y':
+        raise RuntimeError('chance RESULT=%s %s' % (d.get('RESULT'), d.get('RESULTMSG')))
+    rows = d.get('DATA') or []
+    save_json(os.path.join(RAW, 'chance_list.json'), rows)
+    return parsers.parse_chance(rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--only', default='freet,mobing,hello,sk7')
+    ap.add_argument('--only', default='freet,mobing,hello,sk7,bizinm,shake,eyes,amo,sky,chance')
     args = ap.parse_args()
     which = [x.strip() for x in args.only.split(',') if x.strip()]
     fetchers = {'freet': fetch_freet, 'mobing': fetch_mobing,
-                'hello': fetch_hello, 'sk7': fetch_sk7}
+                'hello': fetch_hello, 'sk7': fetch_sk7,
+                'bizinm': fetch_bizinm, 'shake': fetch_shake, 'eyes': fetch_eyes,
+                'amo': fetch_amobile, 'sky': fetch_skylife, 'chance': fetch_chance}
     results = []
     for op in which:
         log('=== %s 수집 시작' % op)
