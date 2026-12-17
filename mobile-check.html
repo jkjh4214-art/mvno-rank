@@ -13,11 +13,12 @@
 </head>
 <body>
 <div id="out">측정 준비…</div>
-<iframe id="f" src="./index.html" title="mvno-rank 390px"></iframe>
+<iframe id="f" title="mvno-rank 390px"></iframe>
 <script>
 (function () {
   var out = document.getElementById('out');
   var f = document.getElementById('f');
+  f.src = './index.html?m=' + Date.now();
   f.addEventListener('load', function () {
     setTimeout(function () {
       try {
