@@ -35,6 +35,7 @@
     { key: 'wifi', label: '와이파이 위주', sub: '1~6GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 1024 && mb < 7 * 1024; } },
     { key: 'web', label: '웹서핑·카톡', sub: '7~15GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 7 * 1024 && mb < 20 * 1024; } },
     { key: 'video', label: '영상 하루 1시간', sub: '20~37GB', test: function (p) { var mb = p.dataMB || 0; return mb >= 20 * 1024 && mb < 50 * 1024; } },
+    { key: '100gb', label: '데이터 대용량', sub: '100GB 이상', test: function (p) { return (p.dataMB || 0) >= 100 * 1024; } },
     { key: 'unlimited', label: '무제한', sub: '다 쓰면 1~5Mbps', test: function (p) { return p.qosMbps >= 1 && p.qosMbps <= 5; } }
   ];
 

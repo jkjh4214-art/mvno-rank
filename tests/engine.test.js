@@ -77,6 +77,12 @@
   eq(E.matchesPreset({ dataMB: 20480 }, 'video'), true, '프리셋 영상 20GB');
   eq(E.matchesPreset({ dataMB: 37888 }, 'video'), true, '프리셋 영상 37GB');
   eq(E.matchesPreset({ dataMB: 51200 }, 'video'), false, '프리셋 영상 50GB 제외');
+  eq(E.matchesPreset({ dataMB: 102400 }, '100gb'), true, '프리셋 대용량 100GB 경계');
+  eq(E.matchesPreset({ dataMB: 153600 }, '100gb'), true, '프리셋 대용량 150GB');
+  eq(E.matchesPreset({ dataMB: 101376 }, '100gb'), false, '프리셋 대용량 99GB 제외');
+  eq(E.matchesPreset({ dataMB: 97280 }, '100gb'), false, '프리셋 대용량 95GB 제외');
+  eq(E.matchesPreset({ dataMB: null }, '100gb'), false, '프리셋 대용량 데이터 없음 제외');
+  eq(E.matchesPreset({ dataMB: 102400, kind: 'life' }, '100gb'), true, '프리셋 대용량 평생요금제 포함');
   eq(E.matchesPreset({ dataMB: 10240, qosMbps: 3 }, 'unlimited'), true, '프리셋 무제한 3Mbps');
   eq(E.matchesPreset({ dataMB: 10240, qosMbps: null }, 'unlimited'), false, '프리셋 무제한 추가요금 제외');
 
