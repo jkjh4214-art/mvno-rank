@@ -51,11 +51,27 @@ def main():
         skipped += [dict(op=label, **s) for s in (meta.get('skipped') or [])]
 
     # 정렬: 사업자 → 월평균(24개월) → 이름 (사이트에서 다시 정렬하지만 결정적 순서 유지)
+    def total(p, h):
+        if p.get('tiers'):
+            s, rem = 0, h
+            for t in p['tiers']:
+                if rem <= 0:
+                    break
+                n = rem if t['months'] is None else min(t['months'], rem)
+                s += t['price'] * n
+                rem -= n
+            if rem > 0:
+                s += p['afterPrice'] * rem
+            return s
+        if p['kind'] != 'term':
+            return p['price'] * h
+        n = min(p['promoMonths'], h)
+        return p['price'] * n + p['afterPrice'] * (h - n)
+
     def avg(p, h):
         if p['kind'] != 'term':
             return p['price']
-        n = min(p['promoMonths'], h)
-        return int(math.floor((p['price'] * n + p['afterPrice'] * (h - n)) / float(h) + 0.5))
+        return int(math.floor(total(p, h) / float(h) + 0.5))
 
     for p in plans:
         p['avg6'] = avg(p, 6)

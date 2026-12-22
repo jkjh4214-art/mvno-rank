@@ -512,6 +512,45 @@ def _voice_sms(text, unlimited_word='기본제공'):
 BIZIN_NET = {'KT망': 'KT', 'SKT망': 'SKT', 'LGU+망': 'LGU+', 'LGU망': 'LGU+', 'LG U+망': 'LGU+'}
 BIZIN_SPECIAL = re.compile(r'(특판|경찰|라이더)')
 BIZIN_CHANNEL = re.compile(r'(모요only|\[폰비\]|노란마켓|마이알뜰폰|세모통)')
+BIZIN_TIER_FREE = re.compile(r'^(\d+)\s*개월(?:\s*간)?\s*무료$')
+BIZIN_TIER_RANGE = re.compile(r'^(\d+)\s*개월\s*[~\-]\s*(\d+)\s*개월\s*([\d,]+)\s*원$')
+BIZIN_TIER_FROM = re.compile(r'^(\d+)\s*개월\s*(?:부터|이후)\s*([\d,]+)\s*원$')
+
+
+def _bizinm_tiers(r):
+    """EVNTTAGNM1~3 의 단계별 요금 표기('2개월 무료', '3개월~6개월 9,900원',
+    '7개월 부터 32,945원')를 구간 목록으로 읽는다. 1개월부터 빠짐없이 이어지고
+    마지막이 'N개월부터 X원'인 열린 구간인 2단계 이상일 때만 반환한다."""
+    segs = []
+    for i in (1, 2, 3):
+        if (r.get('EVNTTAGYN%d' % i) or '').strip() != '1':
+            continue
+        t = (r.get('EVNTTAGNM%d' % i) or '').strip()
+        if not t:
+            continue
+        m = BIZIN_TIER_FREE.match(t)
+        if m:
+            segs.append(('free', 1, int(m.group(1)), 0))
+            continue
+        m = BIZIN_TIER_RANGE.match(t)
+        if m and int(m.group(1)) <= int(m.group(2)):
+            segs.append(('range', int(m.group(1)), int(m.group(2)), _int(m.group(3))))
+            continue
+        m = BIZIN_TIER_FROM.match(t)
+        if m:
+            segs.append(('from', int(m.group(1)), None, _int(m.group(2))))
+    if len(segs) < 2 or segs[-1][0] != 'from':
+        return None
+    tiers, expect = [], 1
+    for kind, a, b, p in segs:
+        if a != expect or p is None:
+            return None
+        if kind == 'from':
+            tiers.append({'months': None, 'price': p})
+        else:
+            tiers.append({'months': b - a + 1, 'price': p})
+            expect = b + 1
+    return tiers
 
 
 def parse_bizinm(rows):
@@ -520,9 +559,10 @@ def parse_bizinm(rows):
         code = (r.get('GDCD') or '').strip()
         name = (r.get('GDNM') or '').strip()
         basic = _int(r.get('TT_AMT'))
-        price = _int(r.get('AMT_MONTHLY'))
+        raw_price = _int(r.get('AMT_MONTHLY'))
         period = (r.get('PERIOD') or '').strip()
-        if not code or basic is None or price is None:
+        tiers = _bizinm_tiers(r)
+        if not code or basic is None or raw_price is None:
             skipped.append((code or '-', name, 'no price'))
             continue
         if BIZIN_SPECIAL.search(name):
@@ -531,9 +571,21 @@ def parse_bizinm(rows):
         if BIZIN_CHANNEL.search(name):
             skipped.append((code, name, '채널 전용(직영몰 가입 불가)'))
             continue
-        if period == '평생':
+        if tiers:
+            price = tiers[0]['price']
+            after = tiers[-1]['price']
+            if after > price:
+                kind = 'term'
+                months = sum(t['months'] for t in tiers[:-1])
+            elif after == basic:
+                kind, months, tiers = 'regular', None, None
+            else:
+                kind, months, tiers = 'life', None, None
+        elif period == '평생':
+            price = raw_price
             kind, months, after = 'life', None, price
         else:
+            price = raw_price
             m = re.match(r'(\d+)\s*개월\s*차부터', period)
             if m:
                 after = _int(r.get('AMT_DISCOUNT'))
@@ -557,7 +609,7 @@ def parse_bizinm(rows):
         voice_text, voice_unlim = _voice_sms(r.get('SEEVOICE'))
         sms_text, sms_unlim = _voice_sms(r.get('SEELETTER'))
         net = BIZIN_NET.get((r.get('EVNTTAGNM1') or '').strip(), 'KT')
-        out.append(dict(
+        rec = dict(
             id='bizinm-' + code,
             operator='bizinm',
             operatorName='비즈인모바일',
@@ -580,7 +632,10 @@ def parse_bizinm(rows):
             payType='후불',
             url='https://bizinm.co.kr/view/plan/phone_plan.aspx',
             eligibility=eligibility_of(name),
-        ))
+        )
+        if tiers:
+            rec['tiers'] = tiers
+        out.append(rec)
     return out, skipped
 
 

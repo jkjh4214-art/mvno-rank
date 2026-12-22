@@ -49,12 +49,23 @@
     return typeof p.afterPrice === 'number' ? p.afterPrice : p.price;
   }
 
-  /** 유지기간 h 개월 총액 */
+  /** 유지기간 h 개월 총액 (tiers 가 있으면 단계별 요금을 순서대로 적용) */
   function totalCost(p, h) {
     if (!(h > 0)) throw new Error('h must be > 0');
+    if (p.tiers && p.tiers.length) {
+      var sum = 0, rem = h;
+      for (var i = 0; i < p.tiers.length && rem > 0; i++) {
+        var t = p.tiers[i];
+        var n = (t.months == null) ? rem : Math.min(t.months, rem);
+        sum += t.price * n;
+        rem -= n;
+      }
+      if (rem > 0) sum += afterPriceOf(p) * rem;
+      return sum;
+    }
     if (p.kind === 'term' && p.promoMonths) {
-      var n = Math.min(p.promoMonths, h);
-      return p.price * n + afterPriceOf(p) * (h - n);
+      var m = Math.min(p.promoMonths, h);
+      return p.price * m + afterPriceOf(p) * (h - m);
     }
     return p.price * h;
   }
@@ -66,6 +77,15 @@
 
   /** 유지기간 안에 요금이 오르는가 */
   function risesWithin(p, h) {
+    if (p.tiers && p.tiers.length) {
+      var start = 1;
+      for (var i = 1; i < p.tiers.length; i++) {
+        var prev = p.tiers[i - 1];
+        if (prev.months != null) start += prev.months;
+        if (start <= h && p.tiers[i].price > prev.price) return true;
+      }
+      return false;
+    }
     return !!(p.kind === 'term' && p.promoMonths && p.promoMonths < h);
   }
 
@@ -249,6 +269,15 @@
 
   /** 카드 큰 숫자 줄 */
   function priceLine(p) {
+    if (p.tiers && p.tiers.length) {
+      var parts = ['월 ' + won(p.tiers[0].price) + '원'];
+      var m = 0;
+      for (var i = 1; i < p.tiers.length; i++) {
+        if (p.tiers[i - 1].months != null) m += p.tiers[i - 1].months;
+        parts.push((m + 1) + '개월 후 ' + won(p.tiers[i].price) + '원');
+      }
+      return parts.join(' → ');
+    }
     if (p.kind === 'term' && p.promoMonths) {
       return '월 ' + won(p.price) + '원 → ' + p.promoMonths + '개월 후 ' + won(afterPriceOf(p)) + '원';
     }

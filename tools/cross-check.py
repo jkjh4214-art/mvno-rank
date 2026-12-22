@@ -27,6 +27,17 @@ def load(p, d=None):
 def avg(p, h):
     if p['kind'] != 'term':
         return p['price']
+    if p.get('tiers'):
+        s, rem = 0, h
+        for t in p['tiers']:
+            if rem <= 0:
+                break
+            n = rem if t['months'] is None else min(t['months'], rem)
+            s += t['price'] * n
+            rem -= n
+        if rem > 0:
+            s += p['afterPrice'] * rem
+        return int(s / float(h) + 0.5)
     n = min(p['promoMonths'], h)
     return int((p['price'] * n + p['afterPrice'] * (h - n)) / float(h) + 0.5)
 
@@ -165,20 +176,52 @@ def main():
                 errors.append('원본 없음 bizinm %s' % key)
                 continue
             source_checked += 1
-            if int(r['AMT_MONTHLY'].replace(',', '')) != p['price']:
-                errors.append('bizinm 가격 %s' % key)
             if int(r['TT_AMT'].replace(',', '')) != p['listPrice']:
                 errors.append('bizinm 정가 %s' % key)
-            if int(r['AMT_DISCOUNT'].replace(',', '')) != p['afterPrice']:
-                errors.append('bizinm 할인후 %s' % key)
-            per = (r.get('PERIOD') or '').strip()
-            if per == '평생':
-                if p['kind'] != 'life':
-                    errors.append('bizinm 분류 %s' % key)
+            if p.get('tiers'):
+                # EVNTTAGNM1~3 단계 표기를 독립적으로 다시 읽어 tiers 와 대조
+                segs = []
+                for i in (1, 2, 3):
+                    if (r.get('EVNTTAGYN%d' % i) or '').strip() != '1':
+                        continue
+                    t = (r.get('EVNTTAGNM%d' % i) or '').strip()
+                    mm = re.match(r'^(\d+)개월(?:\s*간)?\s*무료$', t)
+                    if mm:
+                        segs.append((1, int(mm.group(1)), 0)); continue
+                    mm = re.match(r'^(\d+)개월\s*[~\-]\s*(\d+)개월\s*([\d,]+)원$', t)
+                    if mm:
+                        segs.append((int(mm.group(1)), int(mm.group(2)), int(mm.group(3).replace(',', '')))); continue
+                    mm = re.match(r'^(\d+)개월\s*(?:부터|이후)\s*([\d,]+)원$', t)
+                    if mm:
+                        segs.append((int(mm.group(1)), None, int(mm.group(2).replace(',', ''))))
+                exp = []
+                ok_t = len(segs) >= 2 and segs[-1][1] is None and segs[0][0] == 1
+                if ok_t:
+                    for j, (a, b, pr) in enumerate(segs):
+                        if j > 0 and a != (segs[j-1][1] or 0) + 1:
+                            ok_t = False; break
+                        exp.append({'months': None if b is None else b - a + 1, 'price': pr})
+                if not ok_t or exp != p['tiers']:
+                    errors.append('bizinm 단계 요금 %s' % key)
+                elif p['price'] != exp[0]['price'] or p['afterPrice'] != exp[-1]['price']:
+                    errors.append('bizinm 단계 가격 %s' % key)
+                else:
+                    pm = sum(t['months'] for t in exp[:-1])
+                    if p['kind'] != 'term' or p['promoMonths'] != pm:
+                        errors.append('bizinm 할인개월 %s' % key)
             else:
-                m = re.match(r'(\d+)', per)
-                if not m or int(m.group(1)) != p['promoMonths'] or p['kind'] != 'term':
-                    errors.append('bizinm 할인개월 %s' % key)
+                if int(r['AMT_MONTHLY'].replace(',', '')) != p['price']:
+                    errors.append('bizinm 가격 %s' % key)
+                if int(r['AMT_DISCOUNT'].replace(',', '')) != p['afterPrice']:
+                    errors.append('bizinm 할인후 %s' % key)
+                per = (r.get('PERIOD') or '').strip()
+                if per == '평생':
+                    if p['kind'] != 'life':
+                        errors.append('bizinm 분류 %s' % key)
+                else:
+                    m = re.match(r'(\d+)', per)
+                    if not m or int(m.group(1)) != p['promoMonths'] or p['kind'] != 'term':
+                        errors.append('bizinm 할인개월 %s' % key)
         elif op == 'shake':
             r = shake.get(key)
             if not r:
