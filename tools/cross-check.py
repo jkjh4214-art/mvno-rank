@@ -219,8 +219,8 @@ def main():
                     if p['kind'] != 'life':
                         errors.append('bizinm 분류 %s' % key)
                 else:
-                    m = re.match(r'(\d+)', per)
-                    if not m or int(m.group(1)) != p['promoMonths'] or p['kind'] != 'term':
+                    m = re.match(r'(\d+)\s*개월\s*차부터', per)
+                    if not m or (int(m.group(1)) - 1) != p['promoMonths'] or p['kind'] != 'term':
                         errors.append('bizinm 할인개월 %s' % key)
         elif op == 'shake':
             r = shake.get(key)

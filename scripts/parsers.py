@@ -592,7 +592,11 @@ def parse_bizinm(rows):
                 if after is None:
                     skipped.append((code, name, '할인 종료 후 요금 없음'))
                     continue
-                kind, months = 'term', int(m.group(1))
+                months = int(m.group(1)) - 1
+                if months < 1:
+                    skipped.append((code, name, '할인기간 표기 확인 불가(%s)' % period))
+                    continue
+                kind = 'term'
             elif price == basic:
                 kind, months, after = 'regular', None, basic
             else:
