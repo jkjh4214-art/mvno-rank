@@ -252,18 +252,18 @@
       eq(p.kind, kind, label + ' 분류');
       eq(p.promoMonths, months, label + ' 할인개월');
     }
-    spot('bizinm-100011', 25000, 25000, 'life', null, '비즈인 [평생]100GB+5Mbps');
+    spot('bizinm-100011', 24000, 24000, 'life', null, '비즈인 [평생]100GB+5Mbps');
     spot('bizinm-100016', 0, 32945, 'term', 6, '비즈인 11GB+일2GB+3Mbps 3단계');
     if (byId['bizinm-100016']) {
       eq(byId['bizinm-100016'].avg24, 26359, 'bizinm-100016 24개월 월평균 26,359');
       eq(E.priceLine(byId['bizinm-100016']), '월 0원 → 3개월 후 9,900원 → 7개월 후 32,945원', 'bizinm-100016 3단계 표기');
     }
-    spot('bizinm-100012', 9000, 44000, 'term', 7, '비즈인 [특가]100GB+5Mbps');
+    spot('bizinm-100012', 45100, 45100, 'life', null, '비즈인 [평생]100GB+5Mbps(네이버페이)');
     spot('bizinm-100018', 21000, 66855, 'term', 24, '비즈인 100GB+5Mbps(밀리의서재)');
     spot('bizinm-100022', 9000, 16000, 'term', 12, '비즈인 7GB+1Mbps(밀리의서재)');
     spot('eyes-10693', 26000, 26000, 'life', null, '아이즈 [L]5G 아이즈팩 150GB+');
     spot('chance-LPZ1004190', 10500, 45760, 'term', 7, '찬스 100GB+5Mbps');
-    spot('amo-81478', 8900, 46200, 'term', 7, 'A모바일 올라잇 100GB+ 밀리의서재');
+    spot('amo-82190', 8900, 46200, 'term', 7, 'A모바일 올라잇 100GB+ 밀리의서재');
     spot('sky-pl244n949', 39400, 39400, 'life', null, '스카이라이프 모두 충분 100GB+(CU)');
     spot('shake-PL2584118_7', 25900, 25900, 'life', null, '쉐이크 100GB+_모아진 무제한');
     spot('shake-PL23AO887_55', 11000, 45100, 'term', 7, '쉐이크딜 100GB+ 7개월');
@@ -275,11 +275,11 @@
       ok((opCount[nm] || 0) > 0, nm + ' 데이터 존재', opCount[nm]);
     });
 
-    /* 평생요금제 + 100GB 이상 1위는 비즈인 25,000원 */
+    /* 평생요금제 + 100GB 이상 1위는 비즈인 24,000원 */
     var lifeBig = E.search(plans, { tab: 'life', preset: '100gb', months: 24, includeRestricted: true, payType: 'all', sort: 'avg' });
     ok(lifeBig.total > 10, '평생+100GB 이상 10건 이상', lifeBig.total);
     if (lifeBig.rows.length) {
-      eq(lifeBig.rows[0].plan.price, 25000, '평생+100GB 1위 25,000원');
+      eq(lifeBig.rows[0].plan.price, 24000, '평생+100GB 1위 24,000원');
       eq(lifeBig.rows[0].plan.operatorName, '비즈인모바일', '평생+100GB 1위 사업자');
     }
   } else {
