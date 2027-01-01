@@ -266,7 +266,7 @@
     spot('amo-82190', 8900, 46200, 'term', 7, 'A모바일 올라잇 100GB+ 밀리의서재');
     spot('sky-pl244n949', 39400, 39400, 'life', null, '스카이라이프 모두 충분 100GB+(CU)');
     spot('shake-PL2584118_7', 25900, 25900, 'life', null, '쉐이크 100GB+_모아진 무제한');
-    spot('shake-PL23AO887_55', 11000, 45100, 'term', 7, '쉐이크딜 100GB+ 7개월');
+    spot('shake-PL23AO887_55', 12900, 50600, 'term', 7, '쉐이크딜 100GB+ 7개월');
 
     var opCount = {};
     plans.forEach(function (p) { opCount[p.operatorName] = (opCount[p.operatorName] || 0) + 1; });
